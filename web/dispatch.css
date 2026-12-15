@@ -1,0 +1,152 @@
+#heading{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#sync{flex-shrink:0}
+#recent button.thread{flex-direction:column;align-items:start;gap:3px;margin-bottom:4px}
+.thread span,.thread small{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.thread small{font-size:11px}
+.thread.chosen{background:#e4efea;color:#12614f}
+.zero{padding:12px}
+#view.desk{display:flex;flex-direction:column;align-items:center;padding:20px clamp(20px,3vw,50px);background:radial-gradient(ellipse at 50% 42%,#f4fbf8,transparent 64%)}
+.greeting{text-align:center;margin-top:auto;padding-top:12px}
+.greeting img{width:54px;filter:drop-shadow(0 6px 8px #1b715120)}
+.greeting h1{font-size:clamp(24px,2.2vw,34px);letter-spacing:-.04em;margin:15px 0 7px;font-weight:650}
+.greeting p{margin:0 0 28px;color:var(--sub);font-size:13px}
+.greeting .dot{margin-right:8px}
+.writer,#messages{width:100%;max-width:820px;flex:none}
+#compose{border:1px solid #bed3ca;background:white;box-shadow:0 4px 20px #1c57470b;padding:17px 16px 13px;transition:box-shadow .2s}
+#compose:focus-within{border-color:#33947e;box-shadow:0 0 0 3px #17836c0e,0 6px 28px #1c57470b}
+#prompt{font-size:16px;display:block;min-height:72px;max-height:180px}
+.controlbar,#choices,.examples,.under,.by,.meta{display:flex;align-items:center;gap:8px}
+.controlbar{margin-top:12px}
+#choices{flex-wrap:wrap;gap:5px;min-width:0}
+.choice{display:inline-flex;align-items:center;min-width:0;max-width:100%;position:relative}
+.choice svg{pointer-events:none;position:absolute;left:8px;width:14px;height:14px;color:#46665e}
+.choice svg:last-child{right:6px;left:auto;width:12px}
+.choice select{font:inherit;font-size:12px;color:#28453f;appearance:none;field-sizing:content;max-width:200px;min-width:0;border:1px solid #e3ebe7;background:#f6f9f7;border-radius:8px;padding:5px 21px 5px 27px;cursor:pointer;line-height:19px;text-overflow:ellipsis}
+.choice select:hover{border-color:#94c3b6}
+.choice select:disabled{padding-right:8px;cursor:default;opacity:1}
+#reloadModels,#changeTarget{padding:6px;color:var(--sub);font-size:12px}
+#reloadModels svg,.meta svg{width:14px;height:14px}
+#submitTask{margin-left:auto;background:var(--accent);color:white;width:36px;height:36px;border-radius:50%;flex:none;align-self:flex-end}
+#submitTask:disabled{opacity:.4}
+.square{width:12px;height:12px;border-radius:2px;background:white}
+.under{font-size:12px;color:var(--sub);padding:8px 5px;align-items:start}
+.under small{margin-left:auto;white-space:nowrap}
+.examples{margin:16px 0 auto;flex-wrap:wrap;justify-content:center;padding-bottom:10vh}
+.examples button{font-size:13px;border:1px solid var(--line);color:#425e57;border-radius:20px;padding:8px 14px;background:#fff}
+.examples button:hover{background:var(--tint)}
+.examples svg{width:15px;height:15px;color:var(--accent)}
+#view.conversation{min-height:0;background:white;padding-top:0;padding-bottom:10px}
+#messages{flex:1;overflow:auto;scrollbar-width:thin;padding:22px 6px;min-height:70px}
+#messages article{margin-bottom:20px;display:flex;flex-direction:column;align-items:flex-start}
+#messages .mine{align-items:flex-end}
+.bubble{white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%;line-height:1.8;font-size:15px}
+.mine .bubble{background:#ecf5f1;padding:10px 16px;border-radius:16px 16px 4px 16px;max-width:90%}
+.by{font-weight:600;margin-bottom:8px}
+.by img{width:20px}
+.meta{font-size:11px;color:var(--sub);margin-top:5px}
+.meta button{padding:4px}
+.blank{text-align:center;margin:15vh auto}.blank .tile{margin:auto}
+@media(max-width:720px){
+ #view.desk{padding:12px}
+ #compose{padding:12px}
+ .under small{display:none}
+ .examples{padding-bottom:0;margin-top:6px;gap:6px}
+ .examples button{font-size:12px;padding:7px 10px}
+ .choice select{max-width:155px}
+ .greeting img{width:42px}
+ .greeting p{margin-bottom:18px}
+ #sync{display:none}
+ #side{margin-left:auto}
+}
+.connected{color:var(--accent);font-weight:550}
+#projectForm,#projectList{max-width:760px;margin:16px auto}
+#projectForm{padding:22px;display:grid;gap:16px}
+#projectForm h2,#projectForm p,#projectList .section{margin:0}
+#projectForm label{font-weight:550}
+#projectForm input,#projectForm select{display:block;font:inherit;font-weight:400;color:inherit;background:white;border:1px solid #c4d7d1;padding:10px;border-radius:9px;width:100%;margin-top:6px}
+#projectForm .primary{justify-self:start;padding:10px 18px}
+#projectList .projectChat{display:flex;justify-content:start;width:100%;margin-top:8px;text-align:left}
+#projectList b,.projectChat,#feedback{overflow-wrap:anywhere;min-width:0}
+#projectList .section button{flex:none}
+#project{max-width:142px}
+#folders{border:1px solid var(--line);border-radius:12px;background:#fafcfb;padding:10px;min-width:0}
+#projectForm>*{min-width:0}
+.crumbs,.dirActions,.picked,.dirRows>div{display:flex;align-items:center;gap:4px}
+.crumbs{flex-wrap:wrap;color:var(--sub)}
+.crumbs button{padding:4px 6px;overflow-wrap:anywhere}
+.crumbs button:last-child,.dirRows button:last-child,.picked button,.dirActions [data-use]{color:var(--accent);font-weight:600}
+.dirRows{max-height:clamp(155px,28vh,300px);overflow:auto;margin:8px 0}
+.dirRows>div{border-bottom:1px solid var(--line)}
+.dirRows button:first-child{flex:1;min-width:0;justify-content:start;text-align:left;min-height:44px}
+.dirRows svg:first-child,.picked svg{color:var(--accent)}
+.dirRows button span,.picked strong{overflow-wrap:anywhere;flex:1;min-width:0}
+.dirRows svg:last-child{width:14px;color:var(--sub)}
+.dirActions{justify-content:space-between}
+.picked button{flex:none}
+#folders small{display:block;padding:5px}
+#projectForm input:focus-visible,#projectForm select:focus-visible{outline:2px solid var(--accent)}
+#browseDialog{color:var(--ink);width:min(570px,94vw);padding:0;max-height:92dvh;border:1px solid var(--line);border-radius:18px;box-shadow:0 18px 85px #102e2630}
+#browseDialog[open]{display:flex;flex-direction:column}
+#browseDialog::backdrop{background:rgb(14 32 28 / 27%)}
+.dirHead,.dirNav,.dirSearch,.dirHead small,.browseButton{display:flex;align-items:center;gap:8px}
+.dirHead,.dirNav,.dirActions{padding:12px 18px}
+.dirHead{justify-content:space-between;border-bottom:1px solid var(--line);padding-top:18px}
+.dirHead strong{font-size:17px}
+.dirHead small{margin-top:4px;gap:5px}
+.dirHead small svg{width:14px}
+.dirNav{padding:8px 14px}
+.dirNav .crumbs{flex:1;min-width:0;max-height:14dvh;overflow:auto}
+.dirNav .crumbs button{min-width:0}
+.dirSearch{margin:0 18px;padding:8px 10px;border:1px solid #cedad5;border-radius:9px;color:var(--sub)}
+.dirSearch:focus-within{border-color:var(--accent)}
+.dirSearch input{font:inherit;width:100%;color:var(--ink);border:0;outline:none;background:transparent}
+#browseDialog .dirRows{margin:8px 12px;min-height:60px;height:min(315px,40dvh);max-height:none;overscroll-behavior:contain}
+#browseDialog .dirRows small{display:block;padding:20px;text-align:center}
+.dirRows button:focus-visible{outline-offset:-2px}
+.dirRows button:last-child{min-height:44px}
+#browseDialog .dirActions{border-top:1px solid var(--line);justify-content:end;padding-block:14px;gap:8px}
+.dirActions small{margin-right:auto}
+#browseDialog [data-use]{color:white;padding:9px 13px}
+.browseButton{width:100%;justify-content:start;color:var(--accent)}
+.browseButton svg:last-child{margin-left:auto}
+@media(max-width:540px){.dirSearch input{font-size:16px}#browseDialog .dirActions{padding:10px;gap:4px}#browseDialog [data-use]{padding:10px}#projectForm{padding:16px}}
+
+#recommendation{font-size:13px;line-height:1.55;margin:6px 2px;color:#38635a;overflow-wrap:anywhere}
+#recommendation b{color:var(--accent)}
+#submitTask.routing{border-radius:9px;width:auto;padding:0 14px;font-size:13px;font-weight:600}
+.routeLog{color:var(--sub);font-size:12px;line-height:1.65;padding:0 5px}
+.routeLog summary{cursor:pointer;width:fit-content}
+#routeHistory{max-height:140px;overflow:auto}
+#routeHistory div{padding:6px 0;border-bottom:1px solid var(--line)}
+#routeHistory time{font-variant-numeric:tabular-nums;margin-right:5px}
+@media(max-width:600px){.controlbar:has(.routing){flex-wrap:wrap}.under:has(#keyHint){flex-wrap:wrap}}
+#choices #changeTarget,#delegate{font-size:13px;color:var(--accent);padding:6px 8px;background:var(--wash)}
+.transfer.sheet{width:min(488px,94vw);padding:8px 22px 20px;overflow:auto}
+.transfer .sheetTop{font-size:17px}
+.transfer small,.transfer p{font-size:13px;color:var(--sub);line-height:1.6}
+.transfer label,.transfer summary{font-size:14px;font-weight:550;cursor:pointer}
+.transfer summary{padding:10px 0;color:var(--accent)}
+.transfer textarea,.transfer select{display:block;padding:10px;margin:6px 0;border-radius:10px;border:1px solid var(--line);font:inherit;color:inherit;background:white;max-height:230px}
+.transfer textarea:focus,.transfer select:focus{outline:2px solid var(--accent);outline-offset:1px}
+.transfer .scopeTabs,.handoffDevice div{display:flex;gap:6px}
+.scopeTabs{background:var(--wash);padding:4px;border-radius:12px;margin:16px 0 12px}
+.scopeTabs button{flex:1;font-size:14px;min-height:38px}
+.scopeTabs [aria-pressed=true]{background:white;color:var(--accent);box-shadow:0 1px 5px #19352c16;font-weight:600}
+.handoffDevice{border:1px solid var(--line);border-radius:12px;padding:0 12px;margin:7px 0}
+.handoffDevice.selected{border-color:var(--accent);background:#f4faf8}
+.handoffDevice button{width:100%;justify-content:flex-start;min-height:43px;text-align:left}
+.handoffDevice small{margin-left:auto}
+.handoffDevice select{flex:1;min-width:0;font-size:14px;margin:0 0 12px}
+.transfer #handoffError{color:#a64e25}
+.transfer #transferSend{width:100%;white-space:normal}
+.transfer #includeRow{display:block;margin-top:8px}
+.transfer [hidden]{display:none!important}
+.transfer button:disabled,#choices button:disabled{opacity:.5;cursor:not-allowed}
+.transfer input{accent-color:var(--accent)}
+.transfer .sheetTop{top:-8px;padding-top:12px}
+.transfer #handoffInfo{margin:12px 0}
+.transfer #handoffError:empty{display:none}
+.transfer #transferSend{margin-top:14px}
+.transfer #includeRow{margin:4px 0 0}
+.transfer #brief[open] summary{padding-bottom:4px}
+@media(max-width:720px){.transfer textarea,.transfer select{font-size:16px}.transfer.sheet{padding-inline:15px}}

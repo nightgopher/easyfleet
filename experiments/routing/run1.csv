@@ -1,0 +1,31 @@
+task,expected,rules,rule_us,jev,jev_ms,confidence,expected_host,rules_host,jev_host,status
+在 Linux 上运行单元测试,linux,linux,214.083,linux,540.07,0.89,Mini,Mini,Mini,ok
+请构建 macOS 桌面应用并在本机运行,mac,mac,54.75,mac,443.27,0.98,Mac,Mac,Mac,ok
+整理这份接口文档,any,any,23.0,any,2827.07,1,Mini,Mini,Mini,ok
+使用 Xcode 编译并签名,mac,mac,28.167,mac,492.16,1,Mac,Mac,Mac,ok
+用 apt 装一个系统软件包,linux,linux,36.875,linux,431.8,0.96,Mini,Mini,Mini,ok
+总结一下 Linux 和 macOS 的区别,any,any,21.167,any,454.9,1,Mini,Mini,Mini,ok
+在 iPhone 模拟器里启动应用,mac,mac,18.041,mac,452.73,0.91,Mac,Mac,Mac,ok
+用 systemctl 重启用户服务,linux,linux,24.917,linux,490.87,0.98,Mini,Mini,Mini,ok
+给这段 Swift 代码写注释,any,any,20.417,any,472.51,0.97,Mini,Mini,Mini,ok
+构建 iOS 真机安装包,mac,mac,39.042,mac,467.96,0.97,Mac,Mac,Mac,ok
+检查当前机器的 /proc/meminfo,linux,linux,38.083,linux,461.21,0.98,Mini,Mini,Mini,ok
+讲讲如何在 Xcode 中修改签名,any,any,21.791,mac,550.03,0.91,Mini,Mini,Mac,ok
+用 launchctl 查看本机登录项,mac,mac,23.667,mac,455.89,0.98,Mac,Mac,Mac,ok
+用 journalctl 查看内核日志,linux,linux,45.625,linux,465.03,0.97,Mini,Mini,Mini,ok
+起草一份 iOS 产品需求文档,any,any,25.042,any,478.52,0.98,Mini,Mini,Mini,ok
+用苹果的签名工具给桌面应用公证,mac,any,153.167,mac,570.79,1,Mac,Mini,Mac,ok
+列出当前内核加载的模块，执行 lsmod,linux,linux,247.209,linux,478.59,1,Mini,Mini,Mini,ok
+把 README 翻译成中文,any,any,13.875,any,532.8,1,Mini,Mini,Mini,ok
+在访达中打开下载文件夹,mac,mac,8.333,mac,429.31,1,Mac,Mac,Mac,ok
+重载当前的 systemd 服务,linux,linux,15.708,linux,572.07,0.97,Mini,Mini,Mini,ok
+不要编译，只解释这条 xcodebuild 报错,any,any,7.708,any,544.7,0.61,Mini,Mini,Mini,ok
+打开钥匙串访问应用,mac,mac,17.875,mac,465.37,1,Mac,Mac,Mac,ok
+统计本机 cgroup v2 的内存用量,linux,linux,15.666,linux,483.92,1,Mini,Mini,Mini,ok
+做一次跨平台代码审查,any,any,43.709,any,437.52,1,Mini,Mini,Mini,ok
+使用 Instruments 录制应用的性能数据,mac,any,137.583,mac,522.75,0.98,Mac,Mini,Mac,ok
+执行 sw_vers 查看系统版本,mac,mac,26.875,mac,526.68,0.98,Mac,Mac,Mac,ok
+在当前宿主机上加载一个 eBPF 程序,linux,linux,40.834,linux,488.99,0.98,Mini,Mini,Mini,ok
+写一份 launchctl 使用教程,any,any,22.75,mac,453.15,0.31,Mini,Mini,Mac,ok
+本机运行 codesign 校验应用签名,mac,mac,23.125,mac,452.71,1,Mac,Mac,Mac,ok
+生成 Python 项目的变更日志,any,any,37.667,any,447.5,1,Mini,Mini,Mini,ok

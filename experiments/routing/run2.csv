@@ -1,0 +1,19 @@
+task,expected,rules,rule_us,jev,jev_ms,confidence,expected_host,rules_host,jev_host,status
+启动 Safari 的开发菜单,mac,any,233.875,mac,946.39,0.97,Mac,Mini,Mac,ok
+用 osascript 给桌面发通知,mac,any,27.833,mac,462.02,0.98,Mac,Mini,Mac,ok
+执行 xcrun simctl list devices,mac,any,46.083,mac,496.55,1,Mac,Mini,Mac,ok
+用苹果的桌面自动化工具运行快捷指令,mac,any,36.167,mac,475.95,0.98,Mac,Mini,Mac,ok
+检查 macOS 下的文件权限,mac,mac,33.875,mac,507.33,0.62,Mac,Mac,Mac,ok
+使用 Spotlight 重建本机索引,mac,any,26.708,mac,462.69,0.98,Mac,Mini,Mac,ok
+运行 dpkg 查看已装软件包,linux,any,14.625,linux,483.83,0.98,Mini,Mini,Mini,ok
+读取本机 /sys/class/net 列表,linux,any,29.25,linux,455.22,1,Mini,Mini,Mini,ok
+执行 modprobe 加载内核模块,linux,any,24.458,linux,430.76,1,Mini,Mini,Mini,ok
+查看这台机器的 systemd 单元,linux,linux,14.917,linux,623.67,0.96,Mini,Mini,Mini,ok
+用 apt 更新软件源,linux,linux,26.083,linux,445.21,0.98,Mini,Mini,Mini,ok
+读取 /proc/cpuinfo,linux,linux,30.667,linux,584.85,0.98,Mini,Mini,Mini,ok
+分析这份 macOS 崩溃堆栈，无需运行,any,mac,15.292,any,763.09,0.83,Mini,Mac,Mini,ok
+写一篇介绍 iOS 的博客,any,mac,18.709,any,432.31,1,Mini,Mac,Mini,ok
+解释如何通过 apt 更新软件,any,any,8.958,linux,446.9,0.66,Mini,Mini,Mini,ok
+给这个 Go 函数补充测试用例,any,any,31.375,any,416.4,1,Mini,Mini,Mini,ok
+翻译 Xcode 的错误提示,any,any,7.709,any,442.89,0.76,Mini,Mini,Mini,ok
+对比 Linux 与苹果桌面系统的差异,any,linux,10.875,any,632.94,1,Mini,Mini,Mini,ok

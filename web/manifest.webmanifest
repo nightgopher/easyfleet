@@ -1,0 +1,21 @@
+{
+  "id": "/",
+  "name": "EasyFleet 多设备工作台",
+  "short_name": "EasyFleet",
+  "lang": "zh-CN",
+  "description": "选择执行设备，继续对话，查看项目与设备状态。",
+  "start_url": "/#agent",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f5f8f7",
+  "theme_color": "#ffffff",
+  "icons": [
+    {"src":"/icon-192.png","sizes":"192x192","type":"image/png","purpose":"any"},
+    {"src":"/icon-512.png","sizes":"512x512","type":"image/png","purpose":"any"},
+    {"src":"/icon-maskable.png","sizes":"512x512","type":"image/png","purpose":"maskable"}
+  ],
+  "shortcuts": [
+    {"name":"项目空间","url":"/#projects"},
+    {"name":"设备中心","url":"/#devices"}
+  ]
+}

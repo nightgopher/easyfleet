@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>EasyFleet · 中央智能体</title><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/dispatch.css"><link rel="icon" href="/logo.svg"><link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#ffffff">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="EasyFleet">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="stylesheet" href="/mobile.css"></head>
+<body data-starting>
+<style>
+body[data-starting]{display:block;margin:0;background:#f5f8f7}
+body[data-starting]>:not(#launch){display:none!important}
+#launch{display:grid;align-content:center;justify-items:start;min-height:100dvh;max-width:350px;margin:auto;padding:22px;box-sizing:border-box;color:#182625;font:16px/1.65 system-ui}
+#launch strong{font-size:23px;color:#087962}
+#launch p{margin:12px 0}#launch a{display:inline-block;background:#087962;color:white;text-decoration:none;border-radius:12px;padding:10px 19px}
+#launch div{animation:reveal 0s 3s backwards}
+@keyframes reveal{from{visibility:hidden}to{visibility:visible}}
+</style>
+<div id="launch"><strong>EasyFleet</strong><p>正在连接工作台…</p><div>如果无法打开，请检查网络和 Tailscale 私网连接。<p><a href="/?retry=1">重新连接</a></p></div></div>
+<div id="shade"></div>
+<nav id="sidebar">
+<div class="brand"><img src="/logo.svg" alt="">EasyFleet</div>
+<button id="fresh" data-new>＋　新对话</button>
+<div id="nav"></div>
+<div class="cap">最近对话</div><div id="recent"></div>
+<button id="installApp">安装 EasyFleet</button><div class="profile"><b>我</b><div>个人工作区<small>EasyAgent Core</small></div></div>
+</nav>
+<main>
+<header><button id="menu" aria-label="导航"></button><strong id="heading">中央智能体</strong><span id="sync"></span><button id="side" aria-label="设备状态"></button><button id="mobileNew" aria-label="新建智能对话" data-go="agent"></button></header>
+<div id="networkNote" hidden role="status">网络已断开，恢复后请核对任务状态</div>
+<section id="view" tabindex="-1"></section>
+<footer><form id="composer">
+<textarea id="input" maxlength="2000" placeholder="询问设备状态，或输入 @ 选择设备…" aria-label="给中央智能体发送消息" rows="2"></textarea>
+<div class="tools"><button type="button" id="scope"></button><div id="picker" hidden></div><span class="help">Shift + Enter 换行</span><button id="send" aria-label="发送"></button></div>
+</form><div class="hint">只读分析 · 数据来自 Bield，回答请结合实际指标核对</div></footer>
+<div id="bottomTabs" role="navigation" aria-label="常用页面"></div></main>
+<dialog id="settingsSheet" class="sheet" aria-labelledby="settingsTitle">
+<div class="sheetTop"><h2 id="settingsTitle">执行设置</h2><button data-dismiss>完成</button></div>
+<div id="settingsFields"></div>
+<p id="sheetInfo"></p></dialog>
+<dialog id="installSheet" class="sheet" aria-labelledby="installTitle">
+<div class="sheetTop"><h2 id="installTitle">安装 EasyFleet</h2><button data-dismiss>关闭</button></div>
+<p>请保持 Tailscale 私网连接。安装后，从主屏幕打开工作台。</p>
+<h3>iPhone 或 iPad</h3><p>用 Safari 打开本站，轻点「分享」→「添加到主屏幕」。如有「作为网页 App 打开」，请保持开启。</p>
+<h3>Android</h3><p>用 Chrome 打开本站，在菜单中选择「添加到主屏幕」或「安装应用」。</p>
+<h3>电脑</h3><p>使用 Chrome 或 Edge 地址栏里的安装按钮。</p></dialog>
+<aside id="rail"></aside><div id="toast" role="status" hidden></div>
+<script src="/fleet-config.js"></script><script src="/connect.js"></script><script src="/icons.js"></script><script src="/dispatch.js"></script><script src="/app.js"></script>
+<script src="/pwa.js"></script></body></html>

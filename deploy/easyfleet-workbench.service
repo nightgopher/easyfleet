@@ -1,0 +1,13 @@
+[Unit]
+Description=EasyFleet private workbench
+After=easyfleet.service
+[Service]
+WorkingDirectory=%h/easyfleet/workbench
+EnvironmentFile=%h/easyfleet/workbench.env
+ExecStart=%h/easyfleet/workbench/workbench -socket %h/easyfleet/socket/dispatch.sock -multica http://127.0.0.1:17880 -ui-origin ${UI_ORIGIN} -api-origin ${API_ORIGIN} -directory-daemon ${DIRECTORY_DAEMON} -location ${DIRECTORY_ROOT}
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+UMask=0077
+[Install]
+WantedBy=default.target

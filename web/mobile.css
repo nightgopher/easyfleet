@@ -1,0 +1,113 @@
+#bottomTabs,#mobileNew,#mobileSettings,#mobileRecent{display:none}
+#installApp{color:var(--accent);font-weight:550;min-height:44px;flex:none}
+#networkNote{background:#fff6e6;padding:8px 12px;text-align:center;color:#854810;font-size:13px}
+.sheet{color:var(--ink);border:0;border-radius:22px;width:min(424px,94vw);padding:0 20px 24px;max-height:85dvh;overscroll-behavior:contain}
+.sheet::backdrop{background:#102c2766}
+.sheetTop,.recentTop{display:flex;align-items:center;justify-content:space-between}
+.sheetTop{position:sticky;top:0;background:white;z-index:2;padding:8px 0}
+.sheetTop button,.recentTop button{min-height:44px;color:var(--accent);font-weight:600}
+.sheet h3{margin:18px 0 3px}
+.sheet p{line-height:1.7}
+#settingsFields #choices{display:grid;gap:10px;margin-bottom:16px}
+#settingsFields .choice{display:grid;grid-template-columns:6.3em minmax(0,1fr);border-radius:12px;background:var(--wash);padding:0 8px;min-height:49px}
+#settingsFields .choice::before{content:attr(data-caption);color:var(--sub);font-size:13px;padding-left:5px}
+#settingsFields .choice svg:first-child{display:none}
+#settingsFields .choice select{font-size:16px;max-width:none;width:100%;min-height:48px;padding:8px 20px 8px 0;border:none;text-align:right;background:none;color:var(--ink)}
+#settingsFields button{font-size:14px;color:var(--accent);min-height:44px}
+#settingsFields #reloadModels::after{content:'刷新模型'}
+@media(max-width:720px){
+ body{background:white}
+ main{position:fixed;top:var(--pan,0px);left:0;right:0;height:var(--visible-height,100dvh);padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left)}
+ header{height:52px;padding:0 8px;border-bottom:1px solid #edf2f0}
+ header button,#mobileNew{height:44px;width:44px;flex:none}
+ header svg{width:21px;height:21px}
+ #side{margin-left:auto}
+ #mobileNew{display:flex;color:var(--accent)}
+ #mobileNew svg{height:24px;width:24px}
+ body.left #sidebar,body.right #rail{padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom);overscroll-behavior:contain}
+ body.left #sidebar{width:min(88vw,338px);overflow:auto}
+ #sidebar .brand{height:58px}
+ #sidebar #fresh{margin:0 0 12px;flex:none}
+ #sidebar .cap{padding-top:10px;margin-top:10px}
+ #sidebar #recent{min-height:138px}
+ #sidebar .profile{padding:10px 6px}
+ #sidebar #nav{display:grid;grid-template-columns:1fr 1fr}
+ #sidebar #nav button{padding:10px 6px;gap:7px;min-height:44px}
+ #sidebar #nav em{display:none}
+ #bottomTabs{display:flex;flex:none;background:white;padding:4px 8px max(env(safe-area-inset-bottom),6px);border-top:1px solid var(--line);justify-content:space-around}
+ #bottomTabs button{display:flex;flex:1;flex-direction:column;gap:3px;color:#5b706b;font-size:11px;min-height:50px;padding:4px}
+ #bottomTabs svg{width:21px;height:21px}
+ #bottomTabs [aria-current]{color:var(--accent);font-weight:650;background:#ecf8f3;border-radius:14px}
+ #view.desk{padding:10px 14px 4px;background:linear-gradient(#f3faf7,#fff 45%);overscroll-behavior:contain}
+ .greeting{order:1;margin:auto 0 14px;padding-top:10px}
+ .greeting img{width:46px;height:46px}
+ .greeting h1{margin:8px 0 5px;font-size:24px}
+ .greeting p{margin:0;font-size:12px}
+ .examples{order:2;flex:none;flex-wrap:nowrap;gap:6px;width:100%;justify-content:safe center;overflow:auto;margin:4px 0 15px;padding:0 0 3px;scrollbar-width:none}
+ .examples button{flex:none;min-height:44px;gap:5px;background:#fff;font-size:12px}
+ .examples svg{height:15px;width:15px}
+ #mobileRecent{display:block;order:3;width:100%;max-width:470px;margin:0 auto 16px}
+ .recentTop{padding:0 5px;color:#354f47}
+ .recentTop button{font-size:13px;font-weight:500;gap:1px}
+ #mobileRecent .thread{display:grid;width:100%;grid-template-columns:34px minmax(0,1fr);gap:2px 10px;justify-items:start;text-align:left;padding:10px 6px;border-top:1px solid var(--line);border-radius:0}
+ #mobileRecent .thread i{grid-row:1/3;background:#eff7f3;border-radius:12px;color:#267565;display:grid;place-items:center;height:34px;width:34px}
+ #mobileRecent .thread span,#mobileRecent .thread small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+ #mobileRecent .thread small{font-size:12px}
+ .writer{order:4;margin-top:auto;background:white;border-radius:20px}
+ #view.conversation{background:white;padding-top:0}
+ #messages{padding:18px 2px 6px;overscroll-behavior:contain}
+ .meta button{min-height:36px;min-width:40px}
+ #compose{padding:12px 12px 10px;border-radius:19px}
+ #prompt{height:64px;min-height:46px;max-height:min(130px,20dvh);line-height:1.48}
+ .controlbar,.controlbar:has(.routing){margin-top:8px;gap:7px;flex-wrap:nowrap}
+ .controlbar #choices{display:none}
+ #mobileSettings{display:flex;min-width:0;min-height:44px;gap:6px;background:#f0f7f4;color:#21594e;font-size:13px;padding:8px 10px}
+ #mobileSettings svg{width:16px}
+ #submitTask{width:44px;height:44px}
+ #submitTask.routing{height:44px;font-size:14px;border-radius:13px}
+ #recommendation{font-size:12px}
+ .under{padding:0 4px}
+ #feedback:not(:empty){padding-top:6px}
+ .routeLog summary{margin:0;padding:8px 1px;font-size:11px}
+ .routeLog[open]{padding-bottom:12px}
+ .sheet{width:100%;max-width:100%;margin:auto 0 0;max-height:90dvh;border-radius:24px 24px 0 0;padding:0 16px max(22px,env(safe-area-inset-bottom))}
+ #projectForm input,#projectForm select{font-size:16px;min-width:0}
+ #projectForm{grid-template-columns:minmax(0,1fr)}
+ #view h1{font-size:23px}
+ body[data-typing] :is(#bottomTabs,.greeting,.examples,#mobileRecent,.routeLog){display:none}
+ body[data-typing] .writer{padding-bottom:max(8px,env(safe-area-inset-bottom))}
+ body[data-typing] #prompt{max-height:min(115px,22vh)}
+ body[data-typing] #view.desk{background:white}
+}
+@media(max-width:355px){
+ #view.desk{padding-inline:9px}
+ #mobileSettings{font-size:12px}
+ #mobileSettings svg:first-child{display:none}
+}
+@media(max-width:720px){
+ #view.desk:not(.conversation) .writer{position:sticky;bottom:0;box-shadow:0 -10px 16px white}
+ #view.desk:not(.conversation) .writer:has(.routeLog[open]){position:static}
+ .writer .controlbar:has(.routing){flex-wrap:nowrap}
+ body[data-typing] #messages{min-height:0}
+}
+@media(max-height:710px) and (max-width:720px){
+ .greeting{padding-top:0;margin:0 0 8px}
+ .greeting img{width:30px;height:30px}
+ #view .greeting h1{font-size:20px;margin-top:0}
+ .examples{margin:0 0 5px}
+ #mobileRecent{margin-bottom:4px}
+ #mobileRecent .thread:nth-of-type(n+2){display:none}
+ #prompt{height:46px}
+}
+@media(max-height:600px) and (max-width:720px){
+ .greeting img,.examples{display:none}
+ .greeting{margin-top:8px}
+}
+.list{grid-template-columns:minmax(0,1fr)}
+.list .item{min-width:0;overflow-wrap:anywhere}
+@media(max-width:720px){
+ .list .item small{overflow-wrap:anywhere}
+ .list .item .state{font-size:11px}
+ .tabs button,#projectList .projectChat{min-height:44px}
+ .section h1{overflow-wrap:anywhere}
+}

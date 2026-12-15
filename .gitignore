@@ -1,0 +1,13 @@
+go.work*
+easyfleet
+*.token
+*.env
+*.local
+*.tmp
+runs.json
+__pycache__/
+*.pyc
+node_modules/
+.DS_Store
+mac-samples.json
+workbench
