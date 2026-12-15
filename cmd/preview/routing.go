@@ -17,8 +17,9 @@ import (
 var vocabulary = strings.Fields("执行 运行 打开 查看 检查 生成 解释 总结 分析 介绍 整理 写作 文档 教程 博客 翻译 对比 编译 编写 代码 测试 启动 安装 签名 公证 录制 打包 构建 无需运行 不要执行 模拟器 苹果 应用 快捷指令 访达 钥匙串 性能 系统 内核 桌面 macos ios iphone linux xcode xcodebuild safari osascript xcrun launchctl codesign instruments spotlight sw_vers apt systemctl systemd journalctl cgroup lsmod ebpf dpkg modprobe proc sys docker python go swift rust node git npm")
 
 type routeHost struct {
-	OS    string `json:"os"`
-	Bound bool   `json:"bound"`
+	OS      string `json:"os"`
+	Bound   bool   `json:"bound"`
+	Folders bool   `json:"folders"`
 }
 type inference struct {
 	Platform   string  `json:"platform"`
@@ -90,7 +91,7 @@ func routing(w http.ResponseWriter, r *http.Request, mc http.Handler) {
 		for _, pair := range strings.Split(os.Getenv("FLEET_HOSTS"), ",") {
 			id, osName, _ := strings.Cut(pair, "=")
 			if id != "" && (osName == "mac" || osName == "linux") {
-				hosts[id] = routeHost{osName, id == *directoryDaemon}
+				hosts[id] = routeHost{OS: osName, Bound: id == *directoryDaemon, Folders: folderTarget(id) != "" && len(locations[id]) > 0}
 			}
 		}
 		json.NewEncoder(w).Encode(map[string]any{"hosts": hosts, "terms": vocabulary})

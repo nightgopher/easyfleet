@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>EasyFleet · 中央智能体</title><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/dispatch.css"><link rel="icon" href="/logo.svg"><link rel="manifest" href="/manifest.webmanifest">
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>EasyFleet · 智能对话</title><link rel="stylesheet" href="/style.css"><link rel="stylesheet" href="/dispatch.css"><link rel="icon" href="/logo.svg"><link rel="manifest" href="/manifest.webmanifest">
 <meta name="theme-color" content="#ffffff">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="EasyFleet">
@@ -22,16 +22,12 @@ body[data-starting]>:not(#launch){display:none!important}
 <button id="fresh" data-new>＋　新对话</button>
 <div id="nav"></div>
 <div class="cap">最近对话</div><div id="recent"></div>
-<button id="installApp">安装 EasyFleet</button><div class="profile"><b>我</b><div>个人工作区<small>EasyAgent Core</small></div></div>
+<button id="installApp">安装 EasyFleet</button><div class="profile"><b>我</b><div>个人工作区<small>Multica · 私有空间</small></div></div>
 </nav>
 <main>
-<header><button id="menu" aria-label="导航"></button><strong id="heading">中央智能体</strong><span id="sync"></span><button id="side" aria-label="设备状态"></button><button id="mobileNew" aria-label="新建智能对话" data-go="agent"></button></header>
+<header><button id="menu" aria-label="导航"></button><strong id="heading">智能对话</strong><span id="sync"></span><button id="side" aria-label="设备状态"></button><button id="mobileNew" aria-label="新建智能对话" data-go="agent"></button></header>
 <div id="networkNote" hidden role="status">网络已断开，恢复后请核对任务状态</div>
 <section id="view" tabindex="-1"></section>
-<footer><form id="composer">
-<textarea id="input" maxlength="2000" placeholder="询问设备状态，或输入 @ 选择设备…" aria-label="给中央智能体发送消息" rows="2"></textarea>
-<div class="tools"><button type="button" id="scope"></button><div id="picker" hidden></div><span class="help">Shift + Enter 换行</span><button id="send" aria-label="发送"></button></div>
-</form><div class="hint">只读分析 · 数据来自 Bield，回答请结合实际指标核对</div></footer>
 <div id="bottomTabs" role="navigation" aria-label="常用页面"></div></main>
 <dialog id="settingsSheet" class="sheet" aria-labelledby="settingsTitle">
 <div class="sheetTop"><h2 id="settingsTitle">执行设置</h2><button data-dismiss>完成</button></div>
@@ -44,5 +40,5 @@ body[data-starting]>:not(#launch){display:none!important}
 <h3>Android</h3><p>用 Chrome 打开本站，在菜单中选择「添加到主屏幕」或「安装应用」。</p>
 <h3>电脑</h3><p>使用 Chrome 或 Edge 地址栏里的安装按钮。</p></dialog>
 <aside id="rail"></aside><div id="toast" role="status" hidden></div>
-<script src="/fleet-config.js"></script><script src="/connect.js"></script><script src="/icons.js"></script><script src="/dispatch.js"></script><script src="/app.js"></script>
+<script src="/fleet-config.js"></script><script src="/connect.js"></script><script src="/icons.js"></script><script src="/format.min.js"></script><script src="/rich.js"></script><script src="/dispatch.js"></script><script src="/app.js"></script>
 <script src="/pwa.js"></script></body></html>

@@ -5,14 +5,41 @@ const dispatch = (() => {
   let selected, model='', effort='', catalog=[], discovery='', current='', busy=false
   let turn=0, request=0, pollTimer, pending, previous='', syncing=false
   const drafts=new Map()
-  const tool=r=>r.custom_name?.trim()||r.name?.replace(/\s*\([^()]*\)$/, '').trim()||r.provider
+  // Custom profiles may speak the same wire protocol as an unrelated native tool.
+  const isEA=r=>r?.profile_id&&r.provider==='pi'&&/^EasyAgent(?: · [^(]+)? \([^)]+\)$/.test(r.name)
+  const family=r=>isEA(r)?'profile:easyagent':r?.profile_id?'profile:'+r.profile_id:r?.provider
+  const tool=r=>isEA(r)?'EasyAgent':r.provider==='claude'?'Claude Code':r.custom_name?.trim()||r.name?.replace(/\s*\([^()]*\)$/, '').trim()||r.provider
   const host=r=>r.name.match(/\(([^()]*)\)$/)?.[1]||r.device_info||r.name
   const machine=r=>r.daemon_id||host(r)
   const live=r=>r?.status==='online'
   const bound=s=>agents.find(a=>a.id===s?.agent_id)
-  const target=a=>runtimes.find(r=>r.id===a?.runtime_id)
-  const match=()=>agents.find(a=>a.runtime_id===selected?.id && a.owner_id===user.id &&
-    a.permission_mode==='private' && !a.archived_at && (a.model||'')===model && (a.thinking_level||'')===effort)
+  let registered=[]
+  const preferred=r=>isEA(r)||(!r.profile_id&&['codex','claude','pi','zcode','antigravity'].includes(r.provider))
+  const target=a=>registered.find(r=>r.id===a?.runtime_id)
+  // Private execution presets are reusable across projects. Native conversations never are.
+  const privatePreset=(a,r)=>a.workspace_id===workspace.id&&a.owner_id===user.id&&
+    a.permission_mode==='private'&&!a.archived_at&&a.runtime_id===r.id
+  const sameConfig=(a,m,l)=>(a.model||'')===m&&(a.thinking_level||'')===l
+  function findPreset(r,m,l,root){
+    const linked=root?members(root).map(k=>bound(chat(k))).filter(Boolean):[]
+    return [...linked,...agents].find(a=>privatePreset(a,r)&&sameConfig(a,m,l))
+  }
+  async function ensurePreset(r,m,l,root){
+    const resolve=async()=>{
+      const found=findPreset(r,m,l,root)
+      if(found)return found
+      const latest=await call('/agents?workspace_id='+encodeURIComponent(workspace.id))
+      const reused=latest.find(a=>privatePreset(a,r)&&sameConfig(a,m,l))
+      const a=reused||await call('/agents',{name:[r.name,m,l].filter(Boolean).join(' · ').slice(0,80),
+        runtime_id:r.id,model:m,thinking_level:l,permission_mode:'private'})
+      if(!a?.id||!privatePreset(a,r)||!sameConfig(a,m,l))throw Error('执行配置不匹配，请刷新后重试')
+      agents=agents.filter(old=>old.id!==a.id).concat(a)
+      return a
+    }
+    // Serialize first use across tabs on the same origin.
+    return globalThis.navigator?.locks?.request
+      ?navigator.locks.request('fleet-preset-'+r.id,resolve):resolve()
+  }
   const sessionPath=()=>'/chat/sessions/'+encodeURIComponent(current)
   const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))
   const option=(k,v,active,disabled=false)=>'<option value="'+esc(k)+'"'+(active?' selected':'')+(disabled?' disabled':'')+'>'+esc(v)+'</option>'
@@ -20,7 +47,7 @@ const dispatch = (() => {
     const csrf=name=>document.cookie.split('; ').find(c=>c.startsWith(name+'='))?.slice(name.length+1)
     const response=typeof window!=='undefined'&&window.fleetRequest?await window.fleetRequest(path,data):await fetch('/dispatch'+path,{
       method:data===undefined?'GET':'POST',headers:{'X-Fleet':'1','X-CSRF-Token':csrf('multica_csrf_session')||csrf('multica_csrf')||'','Content-Type':'application/json'},
-      body:JSON.stringify(data),cache:'no-store',signal:AbortSignal.timeout(18000)
+      body:JSON.stringify(data),cache:'no-store',signal:AbortSignal.timeout(path==='/folders'&&['clone','import'].includes(data?.op)?45000:18000)
     })
     if(!response.ok){
       const err=new Error(({401:'请登录 Multica，再刷新工作台',403:'当前账号没有操作权限',409:'任务状态已变化，请刷新',502:'调度服务暂时不可用，请稍后重试'})[response.status]||'调度请求失败（'+response.status+'）')
@@ -93,7 +120,7 @@ const dispatch = (() => {
     const pinned=dirs()
     return runtimes.filter(r=>{
       const h=policy.hosts[r.daemon_id]
-      return h&&live(r)&&r.provider===selected.provider&&
+      return h&&live(r)&&family(r)===family(selected)&&
         (pinned.length?pinned.some(d=>d?.daemon_id===r.daemon_id):!h.bound)&&
         (platform==='any'||h.os===platform)
     }).sort((a,b)=>cost(a)-cost(b)||a.id.localeCompare(b.id))
@@ -111,6 +138,7 @@ const dispatch = (() => {
   }
   async function recommend(text,confirming){
     const seq=++routeSeq,old=plan
+    let verifiedHead
     checking=true;routeError='';controls()
     try{
       if(!projectID&&/alice[- ]?mbp|\balice\b|公司电脑|公司项目|这台电脑|我的电脑|我的\s*mac|\bmini\b/i.test(text))
@@ -123,6 +151,19 @@ const dispatch = (() => {
         throw Error('项目没有可核对的设备绑定，请手动指定设备')
       const binding=JSON.stringify(dirs().map(d=>[d.daemon_id,d.local_path,d.execution_mode]))
       if(confirming&&binding!==old.binding)throw Error('项目目录已变化，请重新推荐')
+      if(dirs().length>1){
+        if(dirs().some(d=>d.execution_mode==='worktree'))throw Error('独立工作树请手动指定设备')
+        const copies=await Promise.all(dirs().map(d=>inspectDir(d).catch(()=>null)))
+        if(seq!==routeSeq)return
+        if(copies.includes(null))throw Error('部分设备目录无法核对，请手动指定设备')
+        const warning=compareCopies(copies)
+        if(warning){
+          const dirty=copies.filter(c=>c.git.dirty===true).map(c=>deviceName(c.daemon_id))
+          throw Error(warning+(dirty.length?'（'+dirty.join('、')+' 有改动）':'')+'，请选择要使用的副本')
+        }
+        if(confirming&&old.head!==copies[0].git.head)throw Error('项目版本已变化，请重新推荐')
+        verifiedHead=copies[0].git.head
+      }
       const [platform,origin]=confirming?[old.platform,old.origin]:await infer(text)
       if(seq!==routeSeq)return
       const choices=pool(platform)
@@ -135,7 +176,7 @@ const dispatch = (() => {
       if(seq!==routeSeq)return
       if(!chosen)throw Error(confirming?'原推荐已失效，请重新推荐或手动指定':'没有同时满足系统、项目和模型要求的在线设备，请手动核对')
       const reason=[origin,({any:'通用任务',mac:'需要 macOS',linux:'需要 Linux'})[platform],projectID?'项目已绑定':choices.length>1?'按负载和主机偏好排序':'设备可用'].join(' · ')
-      plan={id:chosen.id,binding,platform,origin,name:host(chosen),reason,text,projectID,model,effort}
+      plan={id:chosen.id,head:verifiedHead,binding,platform,origin,name:host(chosen),reason,text,projectID,model,effort}
       if(!confirming)record(modes[mode]+' → '+host(chosen),reason)
       return chosen
     }catch(e){
@@ -173,101 +214,234 @@ const dispatch = (() => {
       resources=data.resources||[]
       resourceError=''
     }catch{if(seq===resourceSeq)resourceError='项目资源读取失败，请刷新'}
-    if(seq===resourceSeq&&page==='agent')controls()
+    if(seq===resourceSeq&&page==='agent'){controls();prepareSelection()}
   }
   const dirs=()=>resources.filter(r=>r.resource_type==='local_directory').map(r=>r.resource_ref)
-  const localDir=()=>dirs().find(d=>d.daemon_id&&d.daemon_id===selected?.daemon_id)
+  const localDir=(r=selected)=>dirs().find(d=>d.daemon_id&&d.daemon_id===r?.daemon_id)
   function projectWarning(){
     if(!projectID)return ''
     if(!projectByID(projectID))return '项目不可用，请检查项目访问权限'
     if(resourceError)return resourceError
-    if(dirs().length&&!localDir())return '该项目的本地目录属于其他设备，请切换设备或项目'
+    if(!current&&!auto()&&preparation?.key===selectionKey(selected)&&preparation.message)return preparation.message
+    if(dirs().length&&!localDir())return (selected?host(selected):'当前设备')+' 尚未关联「'+projectByID(projectID).title+'」的目录'
     return ''
   }
-  function contextLabel(){
+  function contextLabel(r=selected){
     if(!projectID)return ''
-    const dir=localDir()
+    const dir=localDir(r)
     if(dir)return (dir.execution_mode==='worktree'?'独立工作树':'原目录执行')+' · '+dir.local_path
     const repo=resources.find(r=>r.resource_type==='github_repo')
     return repo?'关联仓库 · '+repo.resource_ref.url:'仅关联项目，未绑定目录'
   }
+  // Paths are rebuilt on the target host, never copied from the source machine.
+  const deviceName=id=>{const r=runtimes.find(x=>x.daemon_id===id);return r?host(r):'未连接设备'}
+  const resourceURL=id=>'/projects/'+encodeURIComponent(id)+'/resources'
+  const bindings=async id=>(await call(resourceURL(id))).resources.filter(v=>v.resource_type==='local_directory').map(v=>v.resource_ref)
+  async function inspectDir(dir){
+    const daemon=dir.daemon_id
+    let parts=dir.parts
+    if(!parts){
+      const roots=await call('/folders',{daemon,parts:[]})
+      const path=dir.local_path.split('/')
+      const start=path.findIndex((name,i)=>i>0&&roots.names.includes(name))
+      if(start<0)throw Error('目录不在已授权位置内')
+      parts=path.slice(start)
+    }
+    const result=await call('/folders',{daemon,parts,inspect:true})
+    if(!result.git||!result.path||(dir.local_path&&dir.local_path!==result.path))throw Error('目录已变化或设备助手需要更新')
+    return {daemon_id:daemon,local_path:result.path,parts,git:result.git}
+  }
+  function versionText(g){
+    if(g.kind==='folder')return '普通文件夹，无法核对版本'
+    if(g.kind!=='git')return '版本未知'
+    return [g.branch||'分离 HEAD',g.head.slice(0,9),g.dirty===true?'有未提交改动':g.dirty===false?'工作区干净':'改动状态未知'].join(' · ')
+  }
+  function compareCopies(copies){
+    const repos=new Set(copies.map(x=>x.git.repo).filter(Boolean))
+    if(repos.size>1)throw Error('Git 远端仓库不同，已阻止操作')
+    const unknown=copies.some(x=>!x.git.repo||!x.git.head)
+    const diverged=new Set(copies.map(x=>x.git.head)).size>1
+    const branches=new Set(copies.map(x=>x.git.branch)).size>1
+    const dirty=copies.some(x=>x.git.dirty!==false)
+    return [unknown?'无法证明是同一仓库':'',diverged?'提交版本不同':'',branches?'分支不同':'',dirty&&!unknown?'存在未提交改动或状态未知':''].filter(Boolean).join(' · ')
+  }
+  function copyLine(c){
+    return '<div class="copyLine"><b>'+esc(deviceName(c.daemon_id))+'</b><span>'+esc(c.parts.join(' / '))+'</span><small>'+esc(versionText(c.git))+'</small></div>'
+  }
+  // A selection owns its asynchronous checks. Never attach results from a previous selection.
+  let preparation=null
+  const eligible=r=>live(r)&&r.daemon_id&&!resourceError&&dirs().length&&!localDir(r)&&
+    projectByID(projectID)?.visibility==='private'&&!dirs().some(d=>d.execution_mode==='worktree')
+  const selectionKey=r=>JSON.stringify([turn,resourceSeq,projectID,r?.daemon_id])
+  function prepareSelection(retry=false){
+    if(current||auto()||page!=='agent'||!eligible(selected)){preparation=null;return}
+    const key=selectionKey(selected)
+    if(!retry&&preparation?.key===key)return
+    const job=preparation={key}
+    const active=()=>preparation===job&&page==='agent'&&!current&&!auto()&&key===selectionKey(selected)&&eligible(selected)
+    prepareRepo(selected,active,(message,label,run)=>{
+      Object.assign(job,{message,label,run})
+      state()
+    },async()=>{preparation=null;resetRoute();await loadResources()})
+  }
+  async function prepareRepo(r,active,show,done){
+    const pid=projectID,daemon=r.daemon_id,refs=dirs(),snapshot=JSON.stringify(refs)
+    const update=(...args)=>{if(active())show(...args)}
+    const failed=e=>update(e.status?'设备目录暂不可用，请检查连接后重试':e.message||'匹配失败，请重试')
+    const unchanged=async()=>{
+      if(JSON.stringify(await bindings(pid))!==snapshot)throw Error('项目目录已变化，请刷新后重试')
+      return active()
+    }
+    update('正在 '+host(r)+' 查找同一仓库…')
+    try{
+      const sources=await Promise.all(refs.map(inspectDir))
+      if(!active())return
+      const src=sources[0],repo=src.git.repo
+      if(!repo||sources.some(x=>x.git.repo!==repo))throw Error('无法确认来源仓库，请手动关联目录')
+      const roots=(await call('/folders',{daemon,parts:[]})).names
+      if(!roots?.length)throw Error('此设备没有可用的项目目录')
+      const matches=[]
+      let staged=false
+      for(const root of roots){
+        if(!active())return
+        const found=await call('/folders',{daemon,parts:[root],op:'find',repo,head:src.git.head})
+        staged ||= !!found.staged
+        if(found.status!=='searched')throw Error(found.status==='partial'?'未能查完所有目录，请手动选择':'请更新目标设备的目录助手')
+        matches.push(...(found.matches||[]))
+      }
+      if(!active())return
+      if(matches.length>1)throw Error('找到多个副本，请手动选择要使用的目录')
+      async function attach(copy,confirmed=false){
+        if(!active())return
+        const warning=compareCopies([...sources,copy])
+        if(!copy.git.repo||copy.git.repo!==repo)throw Error('仓库无法核实，已停止关联')
+        if(warning&&!confirmed){
+          update(copy.local_path+' · '+versionText(copy.git)+' · '+warning+'，不会覆盖本地内容。',
+            '确认关联此版本',()=>attach(copy,true).catch(failed))
+          return
+        }
+        update('正在复核并关联 '+copy.local_path)
+        if(!await unchanged())return
+        const fresh=await Promise.all([...sources,copy].map(inspectDir))
+        if(JSON.stringify(fresh)!==JSON.stringify([...sources,copy]))throw Error('仓库状态已变化，请重新匹配')
+        if(!active())return
+        await call(resourceURL(pid),{resource_type:'local_directory',resource_ref:{daemon_id:daemon,local_path:copy.local_path,execution_mode:'in_place'}})
+        if(active()){toast('已关联 '+host(r));await done()}
+      }
+      if(matches.length===1)return await attach(await inspectDir({daemon_id:daemon,parts:matches[0]}))
+      const parts=roots.includes(src.parts[0])?src.parts:[roots[0],src.parts.at(-1)]
+      const source={daemon:src.daemon_id,parts:src.parts,op:'origin',repo}
+      const {url}=await call('/folders',source)
+      if(!url)throw Error('未找到副本，来源地址不支持自动克隆，请手动关联')
+      const label=staged?'从 Git 包克隆并关联':'一键克隆并关联'
+      const clone=async()=>{
+        if(!active())return
+        update('正在向 '+host(r)+' 克隆，完成后将核对版本…')
+        try{
+          if(!await unchanged())return
+          if((await call('/folders',source)).url!==url)throw Error('来源已变化，请重新匹配')
+          if(!active())return
+          const result=await call('/folders',{daemon,parts,repo,url,head:src.git.head,op:staged?'import':'clone'})
+          if(result.status!=='cloned')throw Error(({occupied:'目标目录已存在，未覆盖。请重新匹配或手动选择',auth:'请在目标设备登录 Git 或检查仓库读取权限，再重新匹配',timeout:'克隆超时，请先重新匹配检查目录',failed:'克隆失败，请检查目标设备网络和 Git 权限'})[result.status]||'无法确认克隆结果，请重新匹配')
+          await attach(await inspectDir({daemon_id:daemon,parts}))
+        }catch(e){failed(e)}
+      }
+      update('未找到副本。'+url+' → '+host(r)+' ~/'+parts.join('/')+(staged?'，使用已传入的 Git 包 '+src.git.head.slice(0,9)+'。':'，使用目标设备的 Git 授权。'),label,clone)
+    }catch(e){failed(e)}
+  }
+  function manageCopies(project,machines,inline=false){
+    const d=document.createElement('dialog')
+    d.className='sheet transfer copies'
+    d.innerHTML='<div class="sheetTop"><strong>'+esc(project.title)+' · 设备目录</strong><button>关闭</button></div><div id="boundCopies"></div><div id="addCopy"></div><div id="candidate"></div><p role="status"></p>'
+    view.append(d)
+    const q=s=>d.querySelector(s),status=q('[role=status]')
+    let refs=[],known=[],seq=0,saving=false
+    q('button').onclick=()=>d.close()
+    d.onclose=()=>{seq++;d.remove()}
+    d.showModal()
+    async function reload(){
+      const ticket=++seq
+      status.textContent='正在核对设备目录…'
+      q('#candidate').replaceChildren();q('#addCopy').replaceChildren()
+      try{
+        refs=await bindings(project.id)
+        known=await Promise.all(refs.map(dir=>inspectDir(dir).catch(()=>null)))
+        if(ticket!==seq)return
+        q('#boundCopies').innerHTML=refs.map((dir,i)=>known[i]?copyLine(known[i]):'<p>'+esc(deviceName(dir.daemon_id))+' · 目录暂不可核对</p>').join('')||'<p>还没有关联设备目录。</p>'
+        const free=machines.filter(r=>!refs.some(dir=>dir.daemon_id===r.daemon_id))
+        const locked=known.some(x=>!x)||refs.some(v=>v.execution_mode==='worktree')
+        status.textContent=locked?'请先恢复目录连接。独立工作树暂不支持自动关联。':!free.length?'在线设备都已关联。':'只关联已有目录，不会复制文件。后续任务可能直接修改此目录。'
+        if(locked||!free.length){if(inline&&!free.length)await loadResources();return}
+        q('#addCopy').innerHTML='<h3>关联另一台设备</h3>'+free.map((r,i)=>'<div class="copyActions"><b>'+esc(host(r))+'</b>'+(known.length?'<button data-match="'+i+'">匹配同路径</button>':'')+'<button data-browse="'+i+'">选择目录</button></div>').join('')
+        q('#addCopy').onclick=e=>{
+          const b=e.target.closest('button')
+          if(!b||saving)return
+          const r=free[b.dataset.match??b.dataset.browse]
+          const ticket=++seq
+          q('#candidate').replaceChildren()
+          if('match' in b.dataset)review(r,known[0].parts,ticket,true)
+          else browseDirectory(r,parts=>review(r,parts,ticket,false))
+        }
+      }catch{status.textContent='无法加载目录，请关闭后重试'}
+    }
+    async function review(r,parts,ticket,automatic){
+      status.textContent='正在核对仓库和版本…'
+      const target={daemon_id:r.daemon_id,parts}
+      try{
+        const c=await inspectDir(target)
+        if(ticket!==seq)return
+        const warning=compareCopies([...known,c])
+        if(automatic&&(!c.git.repo||known.some(x=>!x.git.repo)))throw Error('无法验证仓库，请手动选择目录')
+        status.textContent=''
+        const pane=q('#candidate')
+        pane.innerHTML=copyLine(c)+'<p>'+esc(warning|| (known.length?'仓库与版本一致':'首个执行目录'))+'。任务将在这个目录直接运行，文件不会自动同步。</p><button class="primary">确认关联 '+esc(host(r))+'</button>'
+        pane.querySelector('button').onclick=async()=>{
+          if(saving||ticket!==seq)return
+          saving=true
+          pane.querySelector('button').disabled=true
+          try{
+            const latest=await bindings(project.id)
+            if(JSON.stringify(latest)!==JSON.stringify(refs))throw Error()
+            const fresh=await Promise.all([...latest,{...target,local_path:c.local_path}].map(inspectDir))
+            if(JSON.stringify(fresh)!==JSON.stringify([...known,c])||!d.open||ticket!==seq)throw Error()
+            await call(resourceURL(project.id),{resource_type:'local_directory',resource_ref:{daemon_id:r.daemon_id,local_path:c.local_path,execution_mode:'in_place'}})
+            toast('已关联 '+host(r))
+            if(inline&&page==='agent'&&project.id===projectID&&!current){
+              d.close();resetRoute();await loadResources();controls();return
+            }
+          }catch{toast('未确认关联，请检查目录和版本后再试')}
+          finally{saving=false;if(d.open)reload()}
+        }
+      }catch(e){if(ticket===seq)status.textContent=e.status?'未找到可用目录，请选择目录或检查设备连接':e.message}
+    }
+    reload()
+  }
   function projectList(){return '<div id="projectList">'+projects.map(p=>{
         const chats=visibleSessions().filter(s=>s.project_id===p.id)
-        return '<section class="box"><div class="section"><b>'+esc(p.title)+'</b><button data-startproject="'+esc(p.id)+'">'+icon('plus')+'新对话</button></div><small>'+(p.visibility==='private'?'私有项目':'工作区项目')+' · '+chats.length+' 个对话</small>'+chats.map(s=>'<button class="projectChat" data-session="'+esc(s.id)+'">'+icon('messages-square')+esc(s.title||'新对话')+'</button>').join('')+'</section>'
+        return '<section class="box"><div class="section"><b>'+esc(p.title)+'</b><button data-startproject="'+esc(p.id)+'">'+icon('plus')+'新对话</button></div><small>'+(p.visibility==='private'?'私有项目':'工作区项目')+' · '+chats.length+' 个对话</small>'+(p.visibility==='private'?'<button data-copies="'+esc(p.id)+'">'+icon('folder')+'设备目录</button>':'')+chats.map(s=>'<button class="projectChat" data-session="'+esc(s.id)+'">'+icon('messages-square')+esc(s.title||'新对话')+'</button>').join('')+'</section>'
       }).join('')+'</div>'}
   let projectDraft=null,saveProjectDraft=null
   function loginLink(){
     return window.fleetApiOrigin?'<a class="primary" href="'+esc(window.fleetApiOrigin)+'/" target="_blank" rel="noopener noreferrer">打开 Multica 登录</a> ':''
   }
-  function projectPage(){
-    if(problem){view.innerHTML='<div class="blank"><h2>'+esc(problem)+'</h2>'+loginLink()+'<button data-reload>重新加载</button></div>';return}
-    const issue=problem||projectIssue
-    const machines=[...new Map(runtimes.filter(r=>live(r)&&r.daemon_id).map(r=>[r.daemon_id,r])).values()]
-    view.innerHTML='<div class="section"><h1>我的项目</h1><button id="syncProjects">'+icon('refresh-cw')+'刷新</button></div>'+
-      (issue?'<p class="warning">'+esc(issue)+'</p>':'')+
-      projectList()+
-      '<form id="projectForm"><h2>新建私有项目</h2>'+
-      '<label>关联设备<select name="daemon">'+option('','暂不绑定目录',true)+machines.map(r=>option(r.daemon_id,host(r),false)).join('')+'</select></label>'+
-      '<div id="folders" hidden></div>'+
-      '<label>项目名称<input required name="title" maxlength="100" placeholder="输入名称，或选择文件夹自动填写"></label>'+
-      '<small>保存在 Multica 私有项目中</small><button class="primary" type="submit">创建私有项目</button></form>'
-    const form=$('#projectForm'),daemon=form.elements.daemon,titleBox=form.elements.namedItem('title')
-    const pane=$('#folders'),submit=form.querySelector('[type=submit]')
-    let seq=0,chosen=null,auto='',saving=false
-    saveProjectDraft=()=>{projectDraft={name:titleBox.value,daemon:daemon.value,chosen,auto}}
-    const fill=name=>{
-      if(!titleBox.value||titleBox.value===auto){auto=name.slice(0,100);titleBox.value=auto}
-    }
-    function update(){
-      submit.disabled=saving||!!daemon.value&&!chosen||!titleBox.value.trim()
-      daemon.disabled=titleBox.disabled=$('#syncProjects').disabled=saving
-      for(const b of pane.querySelectorAll('button'))b.disabled=saving
-    }
-    titleBox.oninput=update
-    $('#syncProjects').onclick=async()=>{
-      if(problem)return location.reload()
-      const button=$('#syncProjects')
-      button.disabled=true
-      try{
-        await Promise.all([loadProjects(),inventory()])
-        if(page==='projects'&&form.isConnected&&!saving&&!dialog.open){
-          saveProjectDraft()
-          projectPage()
-          historyList()
-        }
-      }catch{toast('无法刷新，请重试')}finally{button.disabled=false}
-    }
-    const fetchDir=parts=>call('/folders',{daemon:daemon.value,parts:parts||[],initial:!parts})
-    const deviceLabel=()=>daemon.selectedOptions[0].text
-    const show=(root,parts)=>[root,...parts].map(esc).join(' / ')
-    const dialog=document.createElement('dialog')
-    dialog.id='browseDialog'
-    dialog.setAttribute('aria-labelledby','browseTitle')
-    form.after(dialog)
-    function summary(){
-      pane.hidden=!daemon.value
-      pane.innerHTML=chosen?'<div class="picked">'+icon('circle-check')+'<strong>'+show('~',chosen.parts)+'</strong><button type="button">更换</button></div><small>任务会在这个文件夹中运行，可能修改文件。</small>':
-        '<button type="button" class="browseButton">'+icon('folder')+'选择项目文件夹'+icon('chevron-right')+'</button>'
-      pane.querySelector('button').onclick=startBrowse
-      update()
-    }
-    function startBrowse(){
-      if(saving||!daemon.value)return
+  function browseDirectory(r,pick,chosen){
+      const dialog=document.createElement('dialog')
+      dialog.id='browseDialog'
+      dialog.setAttribute('aria-labelledby','browseTitle')
+      view.append(dialog)
+      let seq=0
       const cache=new Map()
       let active=0,parts=null,root='',data,filtered=[],loading=false
-      dialog.innerHTML='<div class="dirHead"><div><strong id="browseTitle">选择项目文件夹</strong><small>'+icon('monitor')+esc(deviceLabel())+'</small></div><button aria-label="关闭" data-cancel>'+icon('x')+'</button></div>'+
+      dialog.innerHTML='<div class="dirHead"><div><strong id="browseTitle">选择项目文件夹</strong><small>'+icon('monitor')+esc(host(r))+'</small></div><button aria-label="关闭" data-cancel>'+icon('x')+'</button></div>'+
         '<div class="dirNav"><button aria-label="返回上一级" data-up>'+icon('arrow-up')+'</button><div class="crumbs"></div><button aria-label="刷新文件夹" data-refreshdir>'+icon('refresh-cw')+'</button></div>'+
         '<label class="dirSearch">'+icon('search')+'<input type="search" placeholder="搜索当前层级" aria-label="搜索当前层级" autocomplete="off"></label>'+
         '<div class="dirRows"></div><div class="dirActions"><small role="status"></small><button data-cancel>取消</button><button class="primary" data-use>选择当前文件夹</button></div>'
       const el=s=>dialog.querySelector(s)
       const search=el('input'),rows=el('.dirRows'),use=el('[data-use]'),up=el('[data-up]'),status=el('[role=status]')
       function commit(pathParts,path){
-        if(loading||!pathParts.length||data.virtual)return
-        chosen={parts:pathParts,path,root,daemon:daemon.value}
-        fill(pathParts.at(-1))
+        if(loading||!data||!pathParts.length||data.virtual)return
         dialog.close()
-        summary()
-        titleBox.focus()
+        pick(pathParts,path,root)
       }
       function filter(){
         const query=search.value.trim().toLocaleLowerCase()
@@ -292,7 +466,7 @@ const dispatch = (() => {
         }
         crumbs()
         try{
-          const result=await fetchDir(next)
+          const result=await call('/folders',{daemon:r.daemon_id,parts:next||[],initial:!next})
           if(ticket!==seq||!dialog.open)return
           data=result;parts=data.parts;root=data.root;loading=false
           up.disabled=!parts.length
@@ -316,7 +490,7 @@ const dispatch = (() => {
         if(e.isComposing||e.keyCode===229||loading)return
         if(e.key==='Escape'&&search.value){e.preventDefault();search.value='';filter();search.focus();return}
         if((e.altKey&&e.key==='ArrowLeft')||(e.key==='Backspace'&&e.target===search&&!search.value)){
-          if(parts.length&&!e.repeat){e.preventDefault();load(parts.slice(0,-1))}
+          if(parts?.length&&!e.repeat){e.preventDefault();load(parts.slice(0,-1))}
           return
         }
         if(e.target===search&&e.key==='Enter'){
@@ -344,13 +518,75 @@ const dispatch = (() => {
         if('pickdir'in d)return commit([...parts,filtered[d.pickdir]],data.path+'/'+filtered[d.pickdir])
         if('use'in d)commit(parts,data.path)
       }
-      dialog.onclose=()=>{seq++;if(!chosen)pane.querySelector('button').focus()}
+      dialog.onclose=()=>{seq++;dialog.remove()}
       dialog.showModal()
       root=chosen?.root||'可访问的位置'
       load(chosen?.parts.slice(0,-1))
+      return dialog
+  }
+  function projectPage(){
+    if(problem){view.innerHTML='<div class="blank"><h2>'+esc(problem)+'</h2>'+loginLink()+'<button data-reload>重新加载</button></div>';return}
+    const issue=problem||projectIssue
+    const machines=[...new Map(runtimes.filter(r=>live(r)&&r.daemon_id).map(r=>[r.daemon_id,r])).values()]
+    view.innerHTML='<div class="section"><h1>我的项目</h1><button id="syncProjects">'+icon('refresh-cw')+'刷新</button></div>'+
+      (issue?'<p class="warning">'+esc(issue)+'</p>':'')+
+      projectList()+
+      '<form id="projectForm"><h2>新建私有项目</h2>'+
+      '<label>关联设备<select name="daemon">'+option('','暂不绑定目录',true)+machines.map(r=>option(r.daemon_id,host(r),false)).join('')+'</select></label>'+
+      '<div id="folders" hidden></div>'+
+      '<label>项目名称<input required name="title" maxlength="100" placeholder="输入名称，或选择文件夹自动填写"></label>'+
+      '<small>保存在 Multica 私有项目中</small><button class="primary" type="submit">创建私有项目</button></form>'
+    const form=$('#projectForm'),daemon=form.elements.daemon,titleBox=form.elements.namedItem('title')
+    const pane=$('#folders'),submit=form.querySelector('[type=submit]')
+    let chosen=null,auto='',saving=false
+    saveProjectDraft=()=>{projectDraft={name:titleBox.value,daemon:daemon.value,chosen,auto}}
+    const fill=name=>{
+      if(!titleBox.value||titleBox.value===auto){auto=name.slice(0,100);titleBox.value=auto}
+    }
+    function update(){
+      submit.disabled=saving||!!daemon.value&&!chosen||!titleBox.value.trim()
+      daemon.disabled=titleBox.disabled=$('#syncProjects').disabled=saving
+      for(const b of pane.querySelectorAll('button'))b.disabled=saving
+    }
+    titleBox.oninput=update
+    $('#syncProjects').onclick=async()=>{
+      if(problem)return location.reload()
+      const button=$('#syncProjects')
+      button.disabled=true
+      try{
+        await Promise.all([loadProjects(),inventory()])
+        if(page==='projects'&&form.isConnected&&!saving&&!dialog?.open){
+          saveProjectDraft()
+          projectPage()
+          historyList()
+        }
+      }catch{toast('无法刷新，请重试')}finally{button.disabled=false}
+    }
+    const show=(root,parts)=>[root,...parts].map(esc).join(' / ')
+    let dialog
+    function summary(){
+      pane.hidden=!daemon.value
+      pane.innerHTML=chosen?'<div class="picked">'+icon('circle-check')+'<strong>'+show('~',chosen.parts)+'</strong><button type="button">更换</button></div><small>任务会在这个文件夹中运行，可能修改文件。</small>':
+        '<button type="button" class="browseButton">'+icon('folder')+'选择项目文件夹'+icon('chevron-right')+'</button>'
+      pane.querySelector('button').onclick=startBrowse
+      update()
+    }
+    $('#projectList').onclick=e=>{
+      const key=e.target.closest('[data-copies]')?.dataset.copies
+      const p=projectByID(key)
+      if(p?.visibility==='private')manageCopies(p,machines)
+    }
+    function startBrowse(){
+      if(saving||!daemon.value)return
+      const r=machines.find(m=>m.daemon_id===daemon.value)
+      if(!r)return toast('设备已离线，请重新选择')
+      dialog=browseDirectory(r,(parts,path,root)=>{
+        chosen={parts,path,root,daemon:r.daemon_id}
+        fill(parts.at(-1));summary();titleBox.focus()
+      },chosen)
     }
     daemon.onchange=()=>{
-      seq++;chosen=null;fill('');summary()
+      chosen=null;fill('');summary()
       if(daemon.value)startBrowse()
     }
     if(projectDraft){
@@ -376,7 +612,7 @@ const dispatch = (() => {
       try{
         if(daemon.value){
           const dir=chosen
-          const check=await fetchDir(dir.parts).catch(()=>null)
+          const check=await call('/folders',{daemon:dir.daemon,parts:dir.parts,initial:false}).catch(()=>null)
           if(!check||check.path!==dir.path||daemon.value!==dir.daemon){
             toast('文件夹不可用，请重新选择');chosen=null;summary();return
           }
@@ -394,17 +630,18 @@ const dispatch = (() => {
   async function inventory(){
     const q='?workspace_id='+encodeURIComponent(workspace.id)
     const [rs,as,ss]=await Promise.all([call('/runtimes'+q+'&owner=me'),call('/agents'+q),call('/chat/sessions?status=active')])
-    runtimes=(rs||[]).filter(r=>r.workspace_id===workspace.id && r.owner_id===user.id)
+    registered=(rs||[]).filter(r=>r.workspace_id===workspace.id && r.owner_id===user.id)
+    runtimes=registered.filter(preferred)
     agents=(as||[]).filter(a=>a.workspace_id===workspace.id)
     sessions=(ss||[]).filter(s=>s.workspace_id===workspace.id && s.status==='active')
-    if(selected)selected=runtimes.find(r=>r.id===selected.id)||{...selected,status:'offline'}
+    if(selected)selected=(current?registered:runtimes).find(r=>r.id===selected.id)||{...selected,status:'offline'}
 
   }
   let problem=''
   async function init(){
     try{user=await call('/me')}catch(e){if(e.status===404&&!window.fleetApiOrigin)return;problem=e.message}
     enabled=true
-    pages={overview:pages.overview,agent:['智能对话','messages-square'],projects:['项目空间','database'],chat:['只读巡检','scan-line'],devices:pages.devices,tasks:['巡检记录','list-checks']}
+    pages={overview:pages.overview,agent:['智能对话','messages-square'],projects:['项目空间','database'],chat:['历史诊断','messages-square'],devices:pages.devices,tasks:['历史诊断','list-checks']}
     if(problem)return
     try{
       workspace=(await call('/workspaces')).find(w=>w.slug==='easyfleet')
@@ -450,10 +687,10 @@ const dispatch = (() => {
   const primary=k=>groupOf(k)?.default||k
   const labelFor=k=>{
     const a=bound(chat(k)),r=target(a)
-    return r?host(r)+' · '+tool(r):a?.name||'执行端不可用'
+    return r?[host(r),tool(r),a.model,a.thinking_level&&('强度 '+(levelNames[a.thinking_level]||a.thinking_level))].filter(Boolean).join(' · '):'执行端不可用'
   }
   const visibleSessions=()=>sessions.filter(s=>rootOf(s.id)===s.id||!chat(rootOf(s.id)))
-  const projectName=s=>projectByID(s.project_id)?.title||'临时对话'
+  const projectName=s=>s.project_id?(projectByID(s.project_id)?.title||'项目不可用'):'临时工作区'
   async function loadLinks(){
     try{const data=await call('/threads');if(!data||Array.isArray(data))throw Error()
       links=data;threadReady=true
@@ -493,16 +730,17 @@ const dispatch = (() => {
     handoffDialog=d;d.className='sheet transfer';d.setAttribute('aria-label','跨设备交接')
     document.body.append(d)
     d.onclose=()=>{d.remove();if(handoffDialog===d)handoffDialog=null}
-    const candidates=runtimes.filter(live).sort((a,b)=>Number(b.provider===selected?.provider)-Number(a.provider===selected?.provider))
+    const candidates=runtimes.filter(live).sort((a,b)=>Number(family(b)===family(selected))-Number(family(a)===family(selected)))
     const devices=[...new Set(candidates.map(machine))]
     const permitted=r=>!resourceError&&(!dirs().length||dirs().some(dir=>dir.daemon_id===r.daemon_id))
-    const binding=JSON.stringify(dirs()),before=JSON.stringify(members(root)),version=JSON.stringify(timeline)
+    let binding=JSON.stringify(dirs())
+    const before=JSON.stringify(members(root)),version=JSON.stringify(timeline)
     const picked=new Map()
     let edited=false
     d.innerHTML='<div class="sheetTop"><strong>接着这段对话工作</strong><button id="dismiss">取消</button></div>'+
       '<small>'+esc(projectName(chat(root)))+'　·　当前 '+esc(labelFor(origin))+'</small>'+
-      '<div class="scopeTabs"><button id="stay">切换后续设备</button><button id="temporary">仅本条 · 可多选</button></div>'+
-      '<div id="devicesForTurn"></div><p id="handoffInfo"></p>'+
+      '<div class="scopeTabs"><button id="stay">切换设备或模型</button><button id="temporary">仅本条 · 可多选</button></div>'+
+      '<div id="devicesForTurn"></div><div id="repoPrep" role="status"></div><div id="versionCheck" role="status"></div><p id="handoffInfo"></p>'+
       '<label for="nextTask">下一条消息</label><textarea id="nextTask" maxlength="16000" rows="2" placeholder="告诉接手的设备要做什么"></textarea>'+
       '<details id="brief"><summary>预览交接摘要 · Markdown</summary><small>从可见对话摘录，可编辑。请检查敏感内容，不同步文件或工具记录。</small><textarea id="note" maxlength="3000" rows="6"></textarea></details>'+
       '<label id="includeRow"><input type="checkbox" id="include"> 附上已核对的摘要</label>'+
@@ -513,50 +751,135 @@ const dispatch = (() => {
     let sent=false
     d.addEventListener('close',()=>{if(!sent&&box.isConnected&&!busy){box.value=q('nextTask').value;box.oninput();box.focus()}})
     d.oncancel=e=>{if(busy)e.preventDefault()}
-    function configs(r){
-      const opts=agents.filter(a=>a.runtime_id===r.id&&a.owner_id===user.id&&a.permission_mode==='private'&&!a.archived_at&&(a.model||r.provider!=='zcode'))
-      const linked=members(root).map(k=>chat(k)?.agent_id)
-      opts.sort((a,b)=>Number(linked.includes(b.id))-Number(linked.includes(a.id)))
-      return opts
+    let checkSeq=0,checked='',versionBlocked=false,needsAck=false
+    async function readVersions(){
+      const targets=[...picked.values()].map(x=>localDir(x.r))
+      const source=localDir(selected)
+      if(!dirs().length||targets.every(dir=>dir&&dir===source))return []
+      if(!source||targets.some(dir=>!dir))throw Error('缺少当前设备或目标设备的项目目录')
+      const refs=[...new Set([source,...targets])]
+      if(refs.some(v=>v.execution_mode==='worktree'))throw Error('无法核对独立工作树，请在目标设备新开对话')
+      return Promise.all(refs.map(inspectDir))
+    }
+    async function checkVersions(){
+      const seq=++checkSeq,el=q('versionCheck')
+      checked='';needsAck=false;versionBlocked=true
+      el.textContent=dirs().length&&picked.size?'正在核对版本…':''
+      update()
+      try{
+        const copies=await readVersions()
+        if(seq!==checkSeq||!d.isConnected)return
+        const warning=compareCopies(copies)
+        checked=JSON.stringify(copies)
+        needsAck=!!warning
+        el.innerHTML=copies.map(copyLine).join('')+(warning?'<p>'+esc(warning)+'。文件不会自动同步。</p><label><input type="checkbox" id="acceptVersion"> 仍使用目标设备现有文件</label>':'')
+        if(needsAck)q('acceptVersion').onchange=update
+        versionBlocked=false
+      }catch(e){
+        if(seq!==checkSeq)return
+        el.textContent=e.status?'无法读取项目目录，请检查设备连接':e.message
+      }
+      update()
+    }
+    function selectTool(r){
+      const preferred=[bound(chat(origin)),...members(root).map(k=>bound(chat(k))),...recentAgents(),...agents]
+        .find(a=>a&&privatePreset(a,r)&&(a.model||r.provider!=='zcode'))
+      const item={r,m:preferred?.model||'',l:preferred?.thinking_level||'',models:[],loading:true}
+      const key=machine(r)
+      picked.set(key,item)
+      const valid=()=>picked.get(key)===item&&d.isConnected
+      readModels(r,valid).then(result=>{
+        if(valid())item.models=result.models||[]
+      }).catch(()=>{}).finally(()=>{
+        if(!valid())return
+        item.loading=false
+        draw()
+      })
+    }
+    const supported=x=>x.models.find(v=>v.id===x.m)?.thinking?.supported_levels||[]
+    function issue(x){
+      if(x.loading)return '正在读取可用模型…'
+      if(x.r.provider==='zcode'&&(!x.m||!x.models.length))return '请先在设备上配置并选择 ZCode 模型'
+      if(x.m&&x.models.length&&!x.models.some(v=>v.id===x.m))return '该模型不可用，请重新选择'
+      if(x.l&&x.models.length&&!supported(x).some(v=>v.value===x.l))return '请选择可用的思考强度'
+      if(x.r.provider==='zcode'&&supported(x).length&&!x.l)return '请选择思考强度'
+      return ''
+    }
+    function configFields(x,i,rs){
+      const {r,m,l,models}=x
+      const choices=new Set(models.map(v=>v.id))
+      if(!models.length)for(const a of agents)if(privatePreset(a,r)&&a.model)choices.add(a.model)
+      if(m)choices.add(m)
+      const levels=new Map(supported(x).map(v=>[v.value,levelNames[v.value]||v.label||v.value]))
+      if(!models.length)for(const a of agents)if(privatePreset(a,r)&&a.model===m&&a.thinking_level)levels.set(a.thinking_level,levelNames[a.thinking_level]||a.thinking_level)
+      if(l&&!levels.has(l))levels.set(l,levelNames[l]||l)
+      const field=(key,label,values)=>'<select aria-label="'+label+'" data-'+key+'="'+i+'" '+(x.loading?'disabled':'')+'>'+values+'</select>'
+      return '<div>'+field('tool','接手工具',rs.map(v=>option(v.id,tool(v),v.id===r.id)).join(''))+
+        field('model','接手模型',option('',r.provider==='zcode'?'请选择模型':'默认模型',!m,r.provider==='zcode')+[...choices].map(v=>option(v,v,v===m)).join(''))+
+        (levels.size?field('effort','接手思考强度',option('','默认强度',!l)+[...levels].map(([v,label])=>option(v,label,v===l)).join('')):'')+'</div>'
     }
     const existing=a=>members(root).find(k=>chat(k)?.agent_id===a?.id)
     function update(){
       const items=[...picked.values()]
-      const dest=items.map(x=>existing(x.a))
+      const dest=items.map(x=>existing(findPreset(x.r,x.m,x.l,root)))
+      const invalid=items.map(issue).find(Boolean)||(members(root).length+dest.filter(k=>!k).length>12?'本对话已达执行配置上限，请新建对话':'')
       const restricted=[...items.map(x=>x.r),...members(root).map(k=>target(bound(chat(k))))].some(r=>!r||policy?.hosts?.[r.daemon_id]?.bound!==false)
       const allow=items.length===1&&!restricted
       q('brief').hidden=q('includeRow').hidden=!allow
       if(!edited)q('note').value=allow?summaryFor(dest[0]):''
       if(!allow)q('include').checked=false
       if(!allow)q('brief').open=false
-      q('handoffInfo').textContent=(once?'本轮结束后仍由 '+labelFor(origin)+' 接收下一条。':'发送后设为默认设备，可随时切回。')+
+      q('handoffInfo').textContent=invalid||(once?'本轮结束后仍由 '+labelFor(origin)+' 接收下一条。':'发送后使用所选配置，可随时切回。')+
         (restricted?' 含受限或未分类设备，仅发送本条消息。':items.length>1?' 并行发送同一条消息，不带历史。':'')+
-        (items.some(x=>!x.a)?' 将创建私有智能体，使用工具默认权限。':'')
+        (dest.some(k=>!k)?' 新配置没有原对话记忆。':'')+(items.some(x=>!x.models.length)?' 未获取模型列表，使用已有配置或工具默认值。':'')
       q('transferSend').textContent=items.length?(once?'仅本条发给 ':'交接给 ')+items.map(x=>host(x.r)).join('、'):'请选择设备'
-      q('transferSend').disabled=!items.length||!q('nextTask').value.trim()||items.some(x=>x.a?.id===undefined&&x.r.provider==='zcode')||(!once&&dest[0]===origin)
+      q('transferSend').disabled=versionBlocked||(needsAck&&!q('acceptVersion')?.checked)||!items.length||!q('nextTask').value.trim()||!!invalid||(!once&&dest[0]===origin)
     }
     function draw(){
       q('stay').setAttribute('aria-pressed',String(!once));q('temporary').setAttribute('aria-pressed',String(once))
       q('devicesForTurn').innerHTML=devices.map((key,i)=>{
-        const rs=candidates.filter(r=>machine(r)===key),item=picked.get(key),r=item?.r||rs[0],opts=configs(r)
+        const rs=candidates.filter(r=>machine(r)===key),item=picked.get(key),r=item?.r||rs[0]
         return '<div class="handoffDevice'+(item?' selected':'')+'"><button data-pick="'+i+'" aria-pressed="'+!!item+'" '+(!permitted(r)?'disabled':'')+'>'+icon('monitor')+esc(host(r))+'<small>'+(!permitted(r)?'项目目录未匹配':key===machine(selected||{})?'当前设备':'在线')+'</small>'+icon(item?'circle-check':'plus')+'</button>'+
-        (item?'<div><select aria-label="接手工具" data-tool="'+i+'">'+rs.map(x=>option(x.id,tool(x),x.id===r.id)).join('')+'</select><select aria-label="私有模型配置" data-config="'+i+'">'+(opts.length?opts.map(a=>option(a.id,[a.model||'默认模型',a.thinking_level,existing(a)?'续聊':'新会话'].filter(Boolean).join(' · '),a.id===item.a?.id)).join(''):option('',r.provider==='zcode'?'未配置模型':'默认模型 · 新会话',true))+'</select></div>':'')+'</div>'
+        (eligible(r)?'<button type="button" data-prepare="'+i+'">匹配仓库</button>':'')+
+        (item?configFields(item,i,rs):'')+'</div>'
       }).join('')
       update()
     }
-    const reset=flag=>{once=flag;picked.clear();edited=false;q('include').checked=false;draw()}
+    const reset=flag=>{once=flag;picked.clear();edited=false;q('include').checked=false;draw();checkVersions()}
     q('stay').onclick=()=>reset(false);q('temporary').onclick=()=>reset(true)
+    let prepID=0
+    const prepTurn=turn
     q('devicesForTurn').onclick=e=>{
+      const ticket=++prepID,pane=q('repoPrep')
+      pane.replaceChildren()
+      const setup=e.target.closest('[data-prepare]')
+      if(setup){
+        const r=candidates.find(x=>machine(x)===devices[setup.dataset.prepare])
+        const active=()=>ticket===prepID&&d.open&&!busy&&prepTurn===turn&&eligible(r)
+        if(!active())return
+        prepareRepo(r,active,(message,label,run)=>{
+          pane.textContent=message
+          if(run){const btn=document.createElement('button');btn.textContent=label;btn.onclick=run;pane.append(btn)}
+        },async()=>{
+          await loadResources()
+          if(!d.open||prepTurn!==turn)return
+          binding=JSON.stringify(dirs())
+          pane.textContent=localDir(r)?'已关联 '+host(r)+'，请选择设备继续':'请刷新后核对目录'
+          draw();checkVersions()
+        })
+        return
+      }
       const b=e.target.closest('[data-pick]');if(!b)return
       const key=devices[b.dataset.pick],r=candidates.find(x=>machine(x)===key)
       if(picked.has(key))picked.delete(key)
-      else{if(!once)picked.clear();picked.set(key,{r,a:configs(r)[0]})}
-      q('include').checked=false;edited=false;draw()
+      else{if(!once)picked.clear();selectTool(r)}
+      q('include').checked=false;edited=false;draw();checkVersions()
     }
     q('devicesForTurn').onchange=e=>{
-      const el=e.target,item=picked.get(devices[el.dataset.tool??el.dataset.config])
-      if(el.hasAttribute('data-tool')){item.r=candidates.find(x=>x.id===el.value);item.a=configs(item.r)[0]}
-      else item.a=configs(item.r).find(a=>a.id===el.value)
+      const el=e.target,item=picked.get(devices[el.dataset.tool??el.dataset.model??el.dataset.effort])
+      if(el.hasAttribute('data-tool'))selectTool(candidates.find(x=>x.id===el.value))
+      else if(el.hasAttribute('data-model')){item.m=el.value;item.l=''}
+      else item.l=el.value
       edited=false;q('include').checked=false;draw()
     }
     q('note').oninput=()=>{edited=true;q('include').checked=false}
@@ -582,18 +905,17 @@ const dispatch = (() => {
         if(!threadReady||primary(root)!==origin||!chat(root)||resourceError||binding!==JSON.stringify(dirs())||(projectID&&!projectByID(projectID)))throw Error('会话或目录已变化，请关闭后刷新')
         const fresh=await gather(root)
         if(before!==JSON.stringify(members(root))||version!==JSON.stringify(fresh.messages))throw Error('对话已更新，请关闭后重新交接')
+        if(JSON.stringify(await readVersions())!==checked||versionBlocked||(needsAck&&!q('acceptVersion')?.checked))
+          throw Error('项目版本已变化，请重新选择设备')
+        if(epoch!==turn)return
         if(fresh.tasks.length)throw Error('还有任务运行中，请稍后再交接')
         for(const item of items){
           const r=runtimes.find(r=>r.id===item.r.id)
           if(!live(r)||r.daemon_id!==item.r.daemon_id||!permitted(r))throw Error('目标设备或目录不可用')
           if(note&&(!policy?.hosts?.[r.daemon_id]||policy.hosts[r.daemon_id].bound))throw Error('目标设备不允许接收摘要')
-          if(item.a&&!configs(r).some(a=>a.id===item.a.id&&a.model===item.a.model))throw Error('模型配置已变化，请重新选择')
+          if(issue(item))throw Error(issue(item))
           if(epoch!==turn)return
-          if(!item.a){
-            if(r.provider==='zcode')throw Error('请先配置 ZCode 模型')
-            item.a=await call('/agents',{name:r.name.slice(0,80),runtime_id:r.id,model:'',thinking_level:'',permission_mode:'private'})
-            agents.push(item.a)
-          }
+          item.a=await ensurePreset(r,item.m,item.l,root)
           item.key=existing(item.a)
           if(!item.key){
             if(epoch!==turn)return
@@ -625,11 +947,48 @@ const dispatch = (() => {
     }
     draw();d.showModal()
   }
+  const folded=new Set()
+  let lastActive=''
   function historyList(){
-    $('#recent').innerHTML=visibleSessions().map(s=>{
-      const a=bound(chat(primary(s.id))),r=target(a)
-      return '<button class="thread '+(page==='agent'&&s.id===id?'chosen':'')+'" data-session="'+esc(s.id)+'"><span>'+esc(s.title||'新对话')+'</span><small>'+esc((s.project_id?projectName(s)+' · ':'')+(r?host(r)+' · '+tool(r):a?.name||'不可用')+(members(s.id).length>1?' · '+members(s.id).length+' 个会话':''))+'</small></button>'
-    }).join('')||'<small class="zero">暂无智能对话</small>'
+    const pane=$('#recent'),groups=new Map()
+    const active=page==='agent'?rootOf(id):''
+    const recent=new Map()
+    for(const s of sessions){
+      const key=rootOf(s.id),time=Date.parse(s.updated_at||s.created_at)||0
+      recent.set(key,Math.max(time,recent.get(key)||0))
+    }
+    const rows=visibleSessions().sort((a,b)=>recent.get(rootOf(b.id))-recent.get(rootOf(a.id)))
+    function group(pid){
+      if(!groups.has(pid))groups.set(pid,new Map())
+      return groups.get(pid)
+    }
+    rows.forEach((s,rank)=>{
+      const pid=s.project_id||'',devices=group(pid),r=target(bound(chat(primary(s.id))))
+      const key=JSON.stringify([pid,r?.daemon_id||r?.id||null])
+      if(!devices.has(key))devices.set(key,{r,buttons:[]})
+      if(active===s.id&&lastActive!==active){folded.delete(pid);folded.delete(key)}
+      const config=bound(chat(primary(s.id)))
+      const detail=r?[tool(r),config.model||'默认模型'].join(' · '):'执行端不可用'
+      devices.get(key).buttons.push('<button class="thread '+(active===s.id?'chosen':'')+'" data-rank="'+rank+'" data-session="'+esc(s.id)+'"><span>'+esc(s.title||'新对话')+'</span><small>'+esc(detail)+'</small></button>')
+    })
+    lastActive=active
+    projects.forEach(p=>group(p.id))
+    group('')
+    const header=(key,title,count,runtime,pid)=>{
+      const open=!folded.has(key)
+      return '<div class="branch"><button data-fold="'+esc(key)+'" aria-expanded="'+open+'">'+icon(open?'chevron-down':'chevron-right')+'<span>'+esc(title)+'</span><small>'+count+'</small></button>'+
+        (runtime!==null&&(!pid||projectByID(pid))?'<button data-startproject="'+esc(pid)+'" data-starton="'+esc(runtime||'')+'" aria-label="'+esc('在 '+title+' 新建对话')+'">'+icon('plus')+'</button>':'')+'</div>'
+    }
+    const html=[...groups].map(([pid,devices])=>{
+      const count=[...devices.values()].reduce((n,d)=>n+d.buttons.length,0)
+      return header(pid,projectName({project_id:pid}),count,'',pid)+
+        '<div class="fleetGroup" '+(folded.has(pid)?'hidden':'')+'>'+([...devices].map(([key,{r,buttons}])=>
+          header(key,r?host(r):'执行端不可用',buttons.length,r?.id||null,pid)+
+          '<div '+(folded.has(key)?'hidden':'')+'>'+buttons.join('')+'</div>').join('')||'<small class="zero">点 + 开始对话</small>')+'</div>'
+    }).join('')
+    if(pane._tree!==html||!pane.querySelector?.('.branch')){
+      pane.innerHTML=html;pane._tree=html
+    }
   }
   function leave(){
     handoffDialog?.close()
@@ -639,13 +998,19 @@ const dispatch = (() => {
     turn++;request++;clearTimeout(pollTimer)
     document.body.removeAttribute('data-agent')
   }
-  let nextProject=''
+  let nextProject='',nextRuntime='',attachment=''
+  function prepare(text){
+    attachment=text
+    go('agent')
+  }
   const draftKey=()=>rootOf(current)||'new:'+projectID
   function open(key){
     document.body.dataset.agent='true'
     resetRoute()
-    mode=policy&&!key?'hybrid':''
-    timeline=[];activeTasks=[];current=primary(key);readingSession=!!key;readError='';pending=null;previous=''
+    const pinned=runtimes.find(r=>r.id===nextRuntime)
+    nextRuntime=''
+    mode=policy&&!key&&!pinned?'hybrid':''
+    delete document.body.dataset.fleetRunning;streams.clear();timeline=[];activeTasks=[];current=primary(key);readingSession=!!key;readError='';pending=null;previous=''
     const s=chat(current)
     if(problem || (key&&!s)){
       view.innerHTML='<div class="blank">'+tile('triangle-alert')+'<h2>'+esc(problem||'没有找到这个会话')+'</h2>'+loginLink()+'<button data-reload>重新加载</button></div>';return
@@ -655,19 +1020,25 @@ const dispatch = (() => {
     loadResources()
     if(key){
       const a=bound(s);selected=target(a);model=a?.model||'';effort=a?.thinking_level||'';catalog=[];discovery=''
-    }else if(mode){
+    }else if(pinned){selected=pinned;setDefault()}else if(mode){
       const personal=runtimes.filter(r=>live(r)&&policy.hosts[r.daemon_id]&&!policy.hosts[r.daemon_id].bound)
       selected=chooseRuntime(personal.filter(r=>r.provider==='codex'))||chooseRuntime(personal)||chooseRuntime()
       setDefault()
-    }else if(!selected){selected=chooseRuntime();setDefault()}
+    }else if(!selected||!preferred(selected)){selected=chooseRuntime();setDefault()}
     $('#heading').textContent=(s?.project_id?projectName(s)+' · ':'')+(chat(rootOf(key))?.title||s?.title||'智能对话')
     view.className='desk'+(key?' conversation':'')
     view.innerHTML=(key?'<div id="messages" aria-live="polite">正在同步对话…</div>':
       '<div class="greeting"><img src="/logo.svg" alt=""><h1>今天，想完成什么？</h1><p id="availability"></p></div>')+
-      '<div class="writer"><form id="compose"><textarea id="prompt" rows="3" maxlength="16000" placeholder="描述任务，或直接提问…" aria-label="给选定设备发送任务"></textarea><div id="recommendation" role="status" hidden></div><div class="controlbar"><button id="mobileSettings" type="button" aria-label="执行设置" aria-haspopup="dialog"></button><div id="choices"></div><button id="submitTask" aria-label="发送任务">'+icon('arrow-up')+'</button></div></form><div class="under"><span id="feedback" role="status"></span><small><span id="keyHint">Enter 发送 · Shift + Enter 换行</span></small></div><details class="routeLog"><summary>调度记录 · 本机最近 30 条</summary><div id="routeHistory"></div></details></div>'+
-      (key?'':'<div class="examples">'+[['monitor','查看运行环境','只读查看当前主机名、系统版本和工作目录，不修改文件。'],['database','梳理项目结构','只读列出当前目录的一级子目录并说明项目结构，不修改文件。'],['list-checks','检查代码变更','查看当前项目的 Git 状态，总结未提交的变更，不修改文件。']].map(([i,n,q])=>'<button data-suggest="'+esc(q)+'">'+icon(i)+n+'</button>').join('')+'</div>')
+      writerHTML()+
+      (key?'':'<div class="examples"><button data-prompt="0">'+icon('scan-line')+'分析设备指标</button>'+[['monitor','查看运行环境','只读查看当前主机名、系统版本和工作目录，不修改文件。'],['database','梳理项目结构','只读列出当前目录的一级子目录并说明项目结构，不修改文件。'],['list-checks','检查代码变更','查看当前项目的 Git 状态，总结未提交的变更，不修改文件。']].map(([i,n,q])=>'<button data-suggest="'+esc(q)+'">'+icon(i)+n+'</button>').join('')+'</div>')
+    const text=[drafts.get(draftKey()),!key&&attachment].filter(Boolean).join('\n\n')
+    attachment=''
+    setupWriter(key,text)
+  }
+  const writerHTML=()=>'<div class="writer"><form id="compose"><textarea id="prompt" rows="3" maxlength="16000" placeholder="描述任务，或直接提问…" aria-label="给选定设备发送任务"></textarea><div id="recommendation" role="status" hidden></div><div class="controlbar"><button id="mobileSettings" type="button" aria-label="执行设置" aria-haspopup="dialog"></button><div id="choices"></div><button id="submitTask" aria-label="发送任务">'+icon('arrow-up')+'</button></div></form><div class="under"><span id="feedback" role="status"></span><small><span id="keyHint">Enter 发送 · Shift + Enter 换行</span></small></div><details class="routeLog"><summary>调度记录 · 本机最近 30 条</summary><div id="routeHistory"></div></details></div>'
+  function setupWriter(key,text){
     const box=$('#prompt')
-    box.value=drafts.get(draftKey())||''
+    box.value=text
     showRecords()
     box.oninput=e=>{
       if(current&&threadReady&&!pending?.task_id&&!readingSession&&!readError&&!busy&&!e?.isComposing&&e?.data==='@'&&/(^|\s)@$/.test(box.value)){
@@ -688,23 +1059,40 @@ const dispatch = (() => {
     if(key)read(turn,true)
     else discover()
   }
+  const levelNames={low:'低',medium:'中',high:'高',xhigh:'极高',minimal:'最小'}
+  async function readModels(r,valid,force=false){
+    const path='/runtimes/'+encodeURIComponent(r.id)+'/models'
+    let result=await call(path+(force?'?force=true':''),{})
+    for(let n=0;n<100&&['pending','running','queued'].includes(result.status);n++){
+      await pause(950);if(!valid())return
+      result=await call(path+'/'+encodeURIComponent(result.id))
+    }
+    if(result.status!=='completed'){
+      const err=Error('模型目录读取失败')
+      err.timedOut=['timeout','pending','running','queued'].includes(result.status)
+      throw err
+    }
+    return result
+  }
   async function discover(force=false){
     const seq=++request
-    catalog=[]
+    // A manual refresh belongs to this runtime. Changing runtime always clears its catalog.
+    if(!force)catalog=[]
     if(!live(selected)){discovery='';controls();return}
     discovery='正在读取模型…';controls()
-    const path='/runtimes/'+encodeURIComponent(selected.id)+'/models'
     try{
-      let result=await call(path+(force?'?force=true':''),{})
-      for(let n=0;n<100&&['pending','running','queued'].includes(result.status);n++){
-        await pause(950);if(seq!==request)return
-        result=await call(path+'/'+encodeURIComponent(result.id))
-      }
+      const result=await readModels(selected,()=>seq===request,force)
       if(seq!==request)return
-      if(result.status!=='completed')throw Error()
       catalog=result.models||[]
-      discovery=catalog.length?'':result.supported===false?'使用工具默认模型':'未返回模型列表'
-    }catch(e){if(seq!==request)return;discovery=e.status?e.message:'无法获取模型列表'}
+      const age=Math.floor((Date.now()-Date.parse(result.cached_at))/60000)
+      const stale=result.cached&&(force||age>=1)
+      const hint=Number.isFinite(age)&&age>=1?age+' 分钟前的模型列表':'已缓存的模型列表'
+      discovery=catalog.length?(stale?'显示'+hint+'，可点刷新重新获取':''):result.supported===false?'使用工具默认模型':'未返回模型列表'
+    }catch(e){
+      if(seq!==request)return
+      discovery=e.timedOut?'模型列表刷新超时，请检查设备与调度服务的连接':e.status?e.message:'无法获取模型列表'
+      if(catalog.length)discovery+=' · 保留上次列表'
+    }
     controls()
   }
   const levels=()=>catalog.find(m=>m.id===model)?.thinking?.supported_levels||[]
@@ -720,33 +1108,34 @@ const dispatch = (() => {
     if(!selected){if($('#mobileSettings'))$('#mobileSettings').textContent='暂无设备';$('#choices').textContent='没有可用的执行设备';state();return}
     const monitorOnly=online().filter(d=>!runtimes.some(r=>onDevice(r,d)))
       .map(d=>option('',d.Name+' · 仅监控',false,true)).join('')
-    const list=auto()?[...new Map([selected,...runtimes].filter(r=>live(r)&&policy.hosts[r.daemon_id]).reverse().map(r=>[r.provider,r])).values()]:runtimes.filter(r=>machine(r)===machine(selected))
+    const list=auto()?[...new Map([selected,...runtimes].filter(r=>live(r)&&policy.hosts[r.daemon_id]).reverse().map(r=>[family(r),r])).values()]:runtimes.filter(r=>machine(r)===machine(selected))
     if(!list.includes(selected))list.unshift(selected)
     const models=[...catalog]
     if(model&&!models.some(m=>m.id===model))models.unshift({id:model,label:model})
     const options=levels()
-    const levelNames={low:'低',medium:'中',high:'高',xhigh:'极高',minimal:'最小'}
-    $('#choices').innerHTML=picker('machine','执行设备',(!current&&policy?Object.entries(modes).map(([v,label])=>option('@'+v,label,mode===v)).join(''):'')+machines.map(r=>option(machine(r),host(r)+(live(r)?'':' · 离线'),!auto()&&machine(r)===machine(selected),!live(r))).join('')+monitorOnly,'monitor')+
+
+    $('#choices').innerHTML=picker('machine','执行设备',(!current&&policy?Object.entries(modes).map(([v,label])=>option('@'+v,label,mode===v)).join(''):'')+machines.map(r=>option(machine(r),host(r)+(!live(r)?' · 离线':dirs().length&&!localDir(r)?' · 未关联':''),!auto()&&machine(r)===machine(selected),!live(r))).join('')+monitorOnly,'monitor')+
       picker('runtime','执行工具',list.map(r=>option(r.id,tool(r)+(live(r)?'':' · 离线'),r===selected,!live(r))).join(''),'panels-top-left')+
       picker('model','模型',(selected.provider==='zcode'?option('','请选择模型',!model,true):option('','默认模型',!model))+models.map(m=>option(m.id,m.id,m.id===model)).join(''),'cpu')+
       (options.length||effort?picker('effort','思考强度',option('','默认强度',!effort)+(!options.some(l=>l.value===effort)&&effort?option(effort,levelNames[effort]||effort,true):'')+options.map(l=>option(l.value,levelNames[l.value]||l.label,l.value===effort)).join(''),'sparkles'):'')+
-      picker('project','关联项目',option('','无项目',!projectID)+projects.map(p=>option(p.id,p.title,p.id===projectID)).join('')+(projectID&&!projectByID(projectID)?option(projectID,'项目不可用',true,true):'')+(!current?option('new','＋ 新建项目',false):''),'database')+
-      (current?'<button type="button" id="changeTarget" title="换设备或工具继续本次对话">交接</button><button type="button" id="delegate" title="临时指定一台或多台设备">@ 仅本条</button>':'<button type="button" aria-label="刷新模型" title="刷新模型" id="reloadModels">'+icon('refresh-cw')+'</button>')
+      picker('project','关联项目',option('','临时工作区',!projectID)+projects.map(p=>option(p.id,p.title,p.id===projectID)).join('')+(projectID&&!projectByID(projectID)?option(projectID,'项目不可用',true,true):'')+(!current?option('new','＋ 新建项目',false):''),'database')+
+      (current?'<button type="button" id="changeTarget" title="换设备、工具或模型继续本次对话">切换 / 交接</button><button type="button" id="delegate" title="临时指定一台或多台设备">@ 仅本条</button>':'<button type="button" aria-label="刷新模型" title="刷新模型" id="reloadModels">'+icon('refresh-cw')+'</button>')
     $('#choices').onchange=e=>{
       if(current||busy)return
       const {id:key,value}=e.target
       resetRoute()
       if(key==='machine'){
         mode=value.startsWith('@')?value.slice(1):''
-        if(mode){controls();return}
+        if(mode){preparation=null;controls();return}
       }
       if(key==='project'){
         if(value==='new'){go('projects');return}
         drafts.delete(draftKey());projectID=value;loadResources();controls();return
       }
       if(key==='machine'||key==='runtime'){
-        selected=key==='machine'?chooseRuntime(runtimes.filter(r=>machine(r)===value)):list.find(r=>r.id===value)
-        setDefault();discover()
+        const group=runtimes.filter(r=>machine(r)===value)
+        selected=key==='machine'?(group.find(r=>live(r)&&family(r)===family(selected))||chooseRuntime(group)):list.find(r=>r.id===value)
+        setDefault();discover();prepareSelection()
       }else{
         if(key==='model'){model=value;effort=''}else effort=value
         controls()
@@ -770,6 +1159,7 @@ const dispatch = (() => {
       return ''
     }
     if(projectWarning())return projectWarning()
+    if(selected&&!preferred(selected))return '此工具已停用，请切换到其他工具继续'
     if(!live(selected))return '执行工具不在线，请选择其他设备或工具'
     if(!current&&discovery==='正在读取模型…')return discovery
     if(selected.provider==='zcode'&&!model)return catalog.length?'请先选择 ZCode 模型':'ZCode 缺少模型，请在设备上配置后刷新，或切换到 Codex'
@@ -778,13 +1168,24 @@ const dispatch = (() => {
     if(!current&&catalog.length&&model&&!catalog.some(m=>m.id===model))return '该模型已不可用，请重新选择'
     return ''
   }
+  function renderContext(){
+    const el=$('#runContext')
+    if(!el||page!=='agent'||!enabled||problem||!$('#choices'))return
+    const project=projectName({project_id:projectID})
+    const device=auto()?(plan?.name||'待推荐'):selected?host(selected):'不可用'
+    const location=resourceError||(!projectID?'临时目录':auto()?(plan?contextLabel(runtimes.find(r=>r.id===plan.id)):'选定设备后核对目录'):projectWarning()||contextLabel())
+    const detail=[selected&&tool(selected),model||'默认模型',levelNames[effort]||effort].filter(Boolean).join(' · ')
+    el.innerHTML='<section class="box execution"><small>执行环境</small><b>'+esc(project)+'</b><span>'+esc(device)+'</span><small>'+esc(detail)+'</small><small>'+esc(location)+'</small></section>'
+  }
   function state(){
+    renderContext()
     const btn=$('#submitTask')
     if(!btn)return
     const stop=!!pending?.task_id
     for(const el of [$('#changeTarget'),$('#delegate')])if(el){
       el.disabled=busy||stop||readingSession||!!readError||!threadReady
-      if(el.disabled)el.title=stop?'本轮结束后可以切换':'等待会话同步'
+      el.title=el.disabled?(stop?'本轮结束后可以切换':'等待会话同步'):
+        el.id==='delegate'?'临时指定一台或多台设备':'换设备、工具或模型继续本次对话'
     }
     const reason=blocked()
     showRoute()
@@ -794,8 +1195,77 @@ const dispatch = (() => {
     btn.innerHTML=auto()?(checking?'核对中':plan?'确认发送':'推荐设备'):busy?icon('loader'):stop?'<span class="square"></span>':icon('arrow-up')
     btn.setAttribute('aria-label',auto()?btn.innerHTML:stop?'停止本轮所有任务':'发送任务')
     btn.title=btn.getAttribute('aria-label')
-    $('#feedback').textContent=readError|| (busy?'正在提交…':stop?activeTasks.length>1?activeTasks.length+' 台设备执行中 · 可停止本轮':({queued:'排队中',waiting_local_directory:'等待目录空闲',dispatched:'已派发'}[pending.status]||'执行中')+' · '+(pending.source?labelFor(pending.source):selected?host(selected):'远端'):readingSession?'正在同步会话…':reason||(auto()?'':[contextLabel(),discovery||projectIssue,!current&&!match()?'首次发送将创建私有智能体':''].filter(Boolean).join(' · ')))
+    $('#feedback').textContent=readError|| (busy?'正在提交…':stop?activeTasks.length>1?activeTasks.length+' 台设备执行中 · 可停止本轮':({queued:'排队中',waiting_local_directory:'等待目录空闲',dispatched:'已派发'}[pending.status]||'执行中')+' · '+(pending.source?labelFor(pending.source):selected?host(selected):'远端'):readingSession?'正在同步会话…':reason||(auto()?'':[contextLabel(),discovery||projectIssue,isEA(selected)?'EasyAgent 采用非交互模式，需审批的操作不会自动放行':!current?'按所选工具权限执行':''].filter(Boolean).join(' · ')))
     $('#feedback').classList.toggle('warning',!!reason)
+    const needsDevice=auto()?!!routeError:!localDir()
+    if(!current&&!busy&&needsDevice&&selected&&projectByID(projectID)&&!resourceError&&dirs().length){
+      const feedback=$('#feedback')
+      const action=(label,fn)=>{
+        const b=document.createElement('button')
+        b.type='button';b.textContent=label;b.onclick=fn;feedback.append(b)
+      }
+      if(!auto()&&preparation?.key===selectionKey(selected)){
+        if(preparation.run)action(preparation.label,preparation.run)
+        else if(!preparation.message?.startsWith('正在'))action('重新匹配',()=>prepareSelection(true))
+      }
+      const change=(id,value)=>{
+        const select=$('#'+id)
+        select.value=value;select.dispatchEvent(new Event('change',{bubbles:true}))
+        $('#prompt').focus()
+      }
+      for(const id of new Set(runtimes.filter(r=>live(r)&&localDir(r)).map(machine)))
+        action('切到 '+deviceName(id),()=>change('machine',id))
+      if(!auto()&&live(selected)&&projectByID(projectID).visibility==='private')
+        action('关联 '+host(selected)+' 目录',()=>manageCopies(projectByID(projectID),[selected],true))
+      if(!auto())action('使用临时工作区',()=>change('project',''))
+    }
+  }
+  const streams=new Map()
+  function progress(pane,tasks,epoch,follow){
+    const ids=new Set(tasks.map(t=>t.task_id))
+    for(const id of streams.keys())if(!ids.has(id))streams.delete(id)
+    pane.querySelectorAll?.('.taskProgress').forEach(el=>{if(!ids.has(el.dataset.task))el.remove()})
+    for(const t of tasks){
+      const id=t.task_id
+      const stream=streams.get(id)||{last:-1,start:Date.parse(t.created_at)||Date.now(),tools:[],done:0,text:''}
+      streams.set(id,stream)
+      let box=stream.box
+      if(!box||box.parentNode!==pane){
+        box=stream.box=document.createElement('section')
+        box.className='taskProgress';box.dataset.task=id
+        pane.append(box)
+      }
+      function paint(){
+        const tail=pane.scrollHeight-pane.clientHeight-pane.scrollTop<75
+        const stage=({queued:'排队中',waiting_local_directory:'等待目录空闲',dispatched:'已派发'}[t.status]||'执行中')
+        const time=Math.max(0,Math.floor((Date.now()-stream.start)/1000))
+        const count=stream.tools.length
+        const open=box.querySelector('details')?.open
+        const info=stream.error?'进度同步中断，正在重试':!count&&!stream.text?'等待设备返回消息':''
+        box.innerHTML='<div class="by"><img src="/logo.svg" alt="">'+esc(labelFor(t.source))+'<small>'+stage+' · '+time+' 秒</small></div>'+
+          (count?'<details'+(open?' open':'')+'><summary>工具调用 '+count+' 次 · 已返回 '+Math.min(count,stream.done)+' 次</summary>'+stream.tools.map(name=>'<div>'+esc(name)+'</div>').join('')+'</details>':'')+
+          (info?'<small>'+info+'</small>':'')+(stream.text?'<div class="bubble liveText">'+esc(stream.text)+'</div>':'')
+        if(tail)pane.scrollTop=pane.scrollHeight
+      }
+      paint()
+      if(follow)pane.scrollTop=pane.scrollHeight
+      if(stream.loading||['queued','waiting_local_directory'].includes(t.status))continue
+      stream.loading=true
+      call('/tasks/'+encodeURIComponent(id)+'/messages'+(stream.last<0?'':'?since='+stream.last)).then(data=>{
+        if(epoch!==turn||streams.get(id)!==stream)return
+        if(!Array.isArray(data?.events))throw Error()
+        for(const e of data.events){
+          if(e.seq<=stream.last)continue
+          if(e.type==='text')stream.text+=e.content||''
+          if(e.type==='tool_use')stream.tools.push(e.tool||'工具')
+          if(e.type==='tool_result')stream.done++
+        }
+        stream.last=Math.max(stream.last,data.last)
+        stream.error=false
+        paint()
+      }).catch(()=>{if(epoch===turn&&streams.get(id)===stream){stream.error=true;paint()}})
+        .finally(()=>{stream.loading=false})
+    }
   }
   async function read(epoch,initial=false){
     if(epoch!==turn)return
@@ -813,11 +1283,14 @@ const dispatch = (() => {
         previous=hash
         pane.innerHTML=rows.map((m,i)=>'<article class="'+(m.role==='user'?'mine':'reply')+'">'+
           (m.role==='user'?'':'<div class="by"><img alt="" src="/logo.svg">'+esc(labelFor(m.source))+'</div>')+
-          '<div class="bubble">'+esc(m.content|| (m.failure_reason?'任务未完成':'（无文本回复）'))+'</div>'+
+          '<div class="bubble">'+(m.role!=='user'&&window.fleetRich?window.fleetRich.render:esc)(m.content|| (m.failure_reason?'任务未完成':'（无文本回复）'))+'</div>'+
           (m.failure_reason?'<small class="warning">执行失败 · '+esc(m.failure_reason).slice(0,300)+'</small>':'')+
           '<div class="meta">'+(m.role==='user'?'发往 '+esc(labelFor(m.source))+' · ':'')+esc(date(m.created_at))+'<button aria-label="复制消息" data-copy="'+i+'">'+icon('copy')+'</button></div></article>').join('')||'<small>等待第一条消息</small>'
+        window.fleetRich?.draw(pane)
         if(bottom||initial)pane.scrollTop=pane.scrollHeight
       }
+      progress(pane,tasks,epoch,bottom||initial)
+      document.body.dataset.fleetRunning=String(!!tasks.length)
       pending=task;readingSession=false;readError='';state()
       pollTimer=setTimeout(()=>read(epoch),task.task_id?1400:8500)
     }catch(e){
@@ -847,18 +1320,19 @@ const dispatch = (() => {
       selected=chosen
       if(projectWarning()||!live(selected)){resetRoute();controls();return}
     }
-    let agent=match()
-    if(!current&&!agent&&!confirm('将为 '+host(selected)+' 上的 '+tool(selected)+' 创建私有智能体，使用所选模型和工具默认权限。继续发送？'))return
     const epoch=++turn,original=current,sourceDraft=draftKey(),box=$('#prompt')
-    const preset={name:[selected.name,model,effort].filter(Boolean).join(' · ').slice(0,80),runtime_id:selected.id,model,thinking_level:effort,permission_mode:'private'}
+    const config=[selected,model,effort]
     let session
     clearTimeout(pollTimer);busy=true;box.readOnly=true;controls()
     try{
+      if(projectID){
+        const expected=JSON.stringify(dirs())
+        const latest=await bindings(projectID)
+        if(epoch!==turn)return
+        if(expected!==JSON.stringify(latest))throw Error('项目目录已变化')
+      }
       if(!original){
-        if(!agent){
-          agent=await call('/agents',preset)
-          agents.push(agent)
-        }
+        const agent=await ensurePreset(...config)
         if(epoch!==turn)return
         session=await call('/chat/sessions',{agent_id:agent.id,title:content.slice(0,48),...(projectID?{project_id:projectID}:{})})
         sessions.unshift(session);historyList()
@@ -890,13 +1364,23 @@ const dispatch = (() => {
   document.addEventListener('click',async e=>{
     const btn=e.target.closest('button')
     if(!btn)return
-    if(btn.dataset.startproject){nextProject=btn.dataset.startproject;go('agent')}
+    if('fold' in btn.dataset){
+      const key=btn.dataset.fold
+      if(folded.has(key))folded.delete(key);else folded.add(key)
+      historyList()
+      Array.from($('#recent').querySelectorAll('[data-fold]')).find(b=>b.dataset.fold===key)?.focus({preventScroll:true})
+    }
+    if('startproject' in btn.dataset){
+      nextProject=btn.dataset.startproject;nextRuntime=btn.dataset.starton||''
+      if(nextRuntime&&!runtimes.some(r=>r.id===nextRuntime)){nextRuntime='';nextProject='';toast('设备状态已更新，请重新选择');return}
+      go('agent')
+    }
     if(btn.dataset.session)go('agent',btn.dataset.session)
     if(btn.dataset.suggest){const box=$('#prompt');box.value=btn.dataset.suggest;box.oninput();box.focus()}
     if(btn.hasAttribute('data-reload'))location.reload()
     if(btn.hasAttribute('data-copy')){
-      try{await navigator.clipboard.writeText(btn.closest('article').querySelector('.bubble').textContent);toast('已复制')}catch{toast('请手动复制')}
+      try{await navigator.clipboard.writeText(timeline[Number(btn.dataset.copy)]?.content||btn.closest('article').querySelector('.bubble').textContent);toast('已复制')}catch{toast('请手动复制')}
     }
   })
-  return {init,open,leave,projectPage,badge,history:historyList,get enabled(){return enabled}}
+  return {prepare,init,open,leave,projectPage,badge,renderContext,history:historyList,get enabled(){return enabled}}
 })()

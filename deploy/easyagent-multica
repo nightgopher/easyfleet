@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Multica Pi-family transport for the EasyAgent one-shot CLI."""
+import hashlib
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+
+HOME = Path.home()
+CLI = HOME / ".easyagent/bin/easyagent"
+CONFIG = HOME / ".config/easyagent/core.env"
+
+
+def emit(kind, **data):
+    print(json.dumps(dict(type=kind, **data)), flush=True)
+
+
+def option(key):
+    return sys.argv[sys.argv.index(key)+1] if key in sys.argv else ""
+
+
+def settings():
+    # Only use the local operator's configuration. Never source project dotenv.
+    env = {k: os.environ[k] for k in ("HOME", "PATH", "LANG", "TMPDIR") if k in os.environ}
+    env.update(EA_WORKSPACE=os.getcwd(), EA_DEFAULT_ACCESS_MODE="ask",
+               EA_ALLOW_OUTSIDE_WORKSPACE="false", EA_ENABLE_BASH="false")
+    if CONFIG.exists():
+        env["EA_ENV_FILE"] = str(CONFIG)
+        model = next(line.split("=", 1)[1].strip().strip("\"'") for line in
+                     CONFIG.read_text().splitlines() if line.startswith("EA_MODEL="))
+    elif (HOME / ".local/bin/ea-fleet").exists():
+        if not os.environ.get("EA_MODEL"):
+            os.execve(HOME / ".local/bin/ea-fleet",
+                      ["ea-fleet", "run", "mini", sys.executable, *sys.argv], env)
+        model = os.environ["EA_MODEL"]
+        for k in ("EA_BASE_URL", "EA_API_KEY", "EA_PROVIDER"):
+            env[k] = os.environ[k]
+        env["EA_ENV_FILE"] = "/dev/null"
+    else:
+        raise RuntimeError("No configured model")
+    provider, mid = model.split("/", 1)
+    env["EA_MODEL"] = model
+    return env, dict(provider=provider, id=mid, name=mid)
+
+
+def run(prompt, env):
+    path = option("--session")
+    if not path or not prompt.strip() or option("--model") not in ("", env["EA_MODEL"]):
+        raise ValueError()
+    transcript = Path(path)
+    if transcript.parent != HOME / ".multica/pi-sessions" or transcript.suffix != ".jsonl":
+        raise ValueError()
+    key = hashlib.sha256(path.encode()).hexdigest()
+    root = HOME / ".local/share/easyfleet/agent-sessions" / key
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    env.update(EA_DATA_DIR=str(root), EA_HOME=str(root))
+    cmd = [str(CLI), "-mode", "run", "-allow-outside-workspace=false"]
+    sessions = list((root / "sessions").glob("sess_*/meta.json"))
+    if len(sessions) > 1 or (transcript.stat().st_size and not sessions):
+        raise ValueError()
+    if sessions:
+        cmd.extend(["-session", sessions[0].parent.name])
+    emit("agent_start")
+    emit("turn_start")
+    result = subprocess.run(cmd + ["-prompt", prompt], env=env, cwd=root,
+                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, timeout=320, check=True)
+    answer = result.stdout.decode().strip()
+    if not answer:
+        raise ValueError()
+    # Multica resumes Pi-family profiles only when the transcript is nonempty.
+    # The CLI owns history; store a reference only, never a second conversation.
+    saved, = (root / "sessions").glob("sess_*/meta.json")
+    with os.fdopen(os.open(path, os.O_APPEND | os.O_WRONLY | os.O_NOFOLLOW), "a") as f:
+        info = os.fstat(f.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid():
+            raise ValueError()
+        if not info.st_size:
+            os.fchmod(f.fileno(), 0o600)
+            print(json.dumps(dict(type="session", id=key, easyagent=saved.parent.name)), file=f)
+    emit("message_update", assistantMessageEvent=dict(type="text_delta", delta=answer))
+    msg = dict(role="assistant", stopReason="stop", content=[dict(type="text", text=answer)])
+    emit("turn_end", message=msg)
+    emit("agent_end", messages=[msg])
+    emit("agent_settled", aborted=False)
+
+
+def main():
+    os.umask(0o077)
+    if "--version" in sys.argv:
+        subprocess.run([str(CLI), "--version"], cwd=HOME, check=True)
+        return
+    env, model = settings()
+    if option("--mode") == "json":
+        return run(sys.stdin.read(), env)
+    if option("--mode") != "rpc":
+        raise ValueError()
+    for line in sys.stdin:
+        req = json.loads(line)
+        action = req["type"]
+        data = {"get_state": {"model": model}, "get_available_models": {"models": [model]}}
+        emit("response", id=req.get("id"), command=action,
+             success=action in data or action == "prompt", data=data.get(action, {}))
+        if action == "prompt":
+            return run(req["message"], env)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception:
+        emit("error", message="EasyAgent 执行失败，请检查设备模型配置、会话或工具权限")
+        sys.exit(1)

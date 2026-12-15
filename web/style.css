@@ -60,3 +60,18 @@ summary{cursor:pointer;padding:8px;margin-top:12px;font-size:13px;color:var(--su
 @media(max-width:1190px){body{grid-template-columns:190px minmax(0,1fr) 270px}.railbody{padding:14px 10px}#view,footer{padding-left:24px;padding-right:24px}}
 @media(max-width:1000px){body{grid-template-columns:194px minmax(0,1fr)}#side{display:flex}aside{display:none}body.right aside{display:flex;position:fixed;right:0;inset-block:0;z-index:8;width:min(90vw,325px)}body.right #shade,body.left #shade{display:block;position:fixed;inset:0;background:#102c2750;z-index:6}}
 @media(max-width:720px){body{display:block}main{height:100dvh}nav{display:none}body.left nav{display:flex;position:fixed;left:0;inset-block:0;z-index:8;width:min(82vw,270px)}#menu{display:flex}header{height:55px;padding:0 9px;gap:5px}#view{padding:20px 16px}.welcome p{margin:10px 0 22px}.mark{width:60px;height:60px;border-radius:18px;margin-bottom:18px}.mark img{width:40px}.welcome h1{font-size:23px}.prompts button{padding:10px 12px;gap:9px}.prompts{gap:8px}.help{display:none}#send{margin-left:auto}footer{padding:5px 13px max(10px,env(safe-area-inset-bottom))}.hint{font-size:11px;margin-top:6px}textarea{font-size:16px}form{padding:11px}.section{flex-wrap:wrap}.item{padding:12px;gap:8px}.item .tile{width:28px;height:28px}.reply small{flex-wrap:wrap}#sync{font-size:11px}.tools{margin-top:0}}
+
+#quota{margin:0 0 18px;padding:8px 16px 14px;border:1px solid #d6e7e2;border-radius:14px;background:linear-gradient(115deg,#f4fbf8,#fff)}
+.quotaHead,.quotaGroup>div:first-child,.quotaPeriod>div{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.quotaHead strong{color:var(--accent);font-size:16px}
+.quotaHead button{margin-left:auto;width:40px;height:40px;justify-content:center}
+.quotaGroup{border-top:1px solid var(--line);padding:10px 0 4px}
+.quotaGroup>div:first-child,.quotaPeriod>div{justify-content:space-between;font-size:13px}
+.quotaPeriods{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,128px),1fr));gap:14px;margin-top:10px}
+.quotaPeriod b{font-size:17px;font-variant-numeric:tabular-nums}
+.quotaPeriod progress{display:block;appearance:none;border:0;background:#e5efeb;width:100%;height:5px;border-radius:6px;overflow:hidden;margin:6px 0}
+.quotaPeriod progress::-webkit-progress-bar{background:#e5efeb}
+.quotaPeriod progress::-webkit-progress-value{background:var(--accent);border-radius:6px}
+.quotaPeriod:has(.warning) progress::-webkit-progress-value{background:#df9026}
+.quotaMissing{display:block;margin-top:8px}
+#quota small{font-size:12px;color:var(--sub)}

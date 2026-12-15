@@ -150,3 +150,68 @@
 .transfer #includeRow{margin:4px 0 0}
 .transfer #brief[open] summary{padding-bottom:4px}
 @media(max-width:720px){.transfer textarea,.transfer select{font-size:16px}.transfer.sheet{padding-inline:15px}}
+
+#recent .branch{display:flex;align-items:center;gap:2px}
+#recent .branch button{min-width:0;min-height:34px;padding:5px 6px;font-size:13px;font-weight:600}
+#recent .branch button svg{width:15px;height:15px;flex:none}
+#recent .branch button[data-startproject]{width:32px;flex:none;justify-content:center}
+#recent .branch small{margin-left:auto;font-weight:400}
+#recent .fleetGroup{margin:0 0 8px 11px;border-left:1px solid var(--line);padding-left:5px}
+#recent .fleetGroup .branch button{font-weight:500;color:var(--accent)}
+#recent .fleetGroup .thread{padding:6px 8px 6px 16px}
+#recent .fleetGroup .thread :is(span,small){max-width:100%;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.execution{display:grid;gap:5px;overflow-wrap:anywhere}
+.execution b{font-size:15px}
+.execution span{color:var(--accent);font-size:13px}
+.execution small{line-height:1.5}
+.execution small:last-child{border-top:1px solid var(--line);padding-top:7px;margin-top:3px}
+@media(min-width:1001px){
+  #side{display:flex}
+  body[data-rail-hidden]{grid-template-columns:224px minmax(0,1fr)}
+  body[data-rail-hidden] #rail{display:none}
+}
+.copyLine{display:grid;gap:4px;margin:10px 0;padding:12px;border:1px solid var(--line);border-radius:12px;font-size:14px;overflow-wrap:anywhere}
+.copyLine span{color:var(--accent);font-size:13px}
+.copyActions{display:flex;align-items:center;flex-wrap:wrap;gap:6px;font-size:14px}
+.copyActions b{margin-right:auto}
+.copyActions button,#projectList [data-copies]{color:var(--accent);font-size:13px;padding:9px}
+.copies .primary{width:100%}
+#versionCheck p{color:#945421}
+
+#eaThreads{border-bottom:1px solid var(--line);padding-bottom:6px;margin-bottom:7px}
+#eaThreads summary{font-size:13px;font-weight:550;color:var(--accent);padding:9px 6px;margin:0}
+#feedback button{color:#096c58;background:#edf8f4;border:1px solid #cadeD6;margin:4px 0 0 6px;padding:5px 9px;border-radius:8px;font:inherit;white-space:normal}
+#feedback button:hover,#feedback button:focus-visible{background:#d9f1e9}
+
+/* Chat replies and task feedback */
+.conversation #messages{scroll-padding-bottom:18px;margin-bottom:10px;min-width:0}
+.conversation #prompt:placeholder-shown{min-height:42px;height:42px}
+#messages .reply .bubble{white-space:normal;width:100%;line-height:1.7}
+.reply .bubble :is(h1,h2,h3,h4,h5,h6){font-size:1.1em;line-height:1.45;margin:1.15em 0 .45em}
+.reply .bubble :is(h1,h2){font-size:1.22em}
+.reply .bubble :is(p,ul,ol,blockquote,pre,.snippet,.tableScroll){margin:.65em 0}
+.reply .bubble>:first-child{margin-top:0}
+.reply .bubble>:last-child{margin-bottom:0}
+.reply .bubble :is(ul,ol){padding-left:1.55em}
+.reply .bubble blockquote{padding-left:12px;border-left:3px solid #a4ccbe;color:var(--sub)}
+.reply .bubble a{color:#067560;text-decoration:underline}
+.reply .bubble code{font: .91em/1.55 ui-monospace,monospace;border-radius:4px;background:#edf4f1;padding:2px 4px}
+.reply .bubble pre,.tableScroll,.graph{overflow:auto;max-width:100%}
+.reply .bubble pre{padding:10px 14px;white-space:pre;background:#f5f8f7}
+.reply .bubble pre code{background:none;padding:0}
+.reply .bubble .snippet pre{margin:0}
+.snippet{border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.snippet header{position:static;display:flex;align-items:center;justify-content:space-between;height:auto;padding:6px 12px;background:#edf4f1;font-size:12px;color:var(--sub)}
+.snippet header button{font-size:12px;color:#067560;padding:4px}
+.snippet summary,.taskProgress details{font-size:13px;color:var(--sub);cursor:pointer;padding:6px 12px}
+.graph{background:#f7fbfa;color:var(--sub);font-size:13px}
+.graph button{width:100%;padding:0;display:block;cursor:zoom-in}
+.reply .graph img{display:block;margin:auto;width:auto;max-width:100%;height:auto}
+.graph button.actual{width:max-content;max-width:none;cursor:zoom-out}
+.reply .bubble table{border-collapse:collapse;font-size:14px}
+.reply .bubble :is(th,td){border:1px solid var(--line);padding:6px 10px;min-width:6em;text-align:left}
+.reply .bubble th{background:#edf4f1}
+.taskProgress{margin:12px 0 22px;overflow-wrap:anywhere}
+.taskProgress small{font-weight:400;color:var(--sub)}
+.taskProgress details{border-left:2px solid #a4ccbe;margin:6px 0}
+body[data-fleet-running="true"] #recent .thread.chosen small:before{content:'执行中 · ';color:#067560}

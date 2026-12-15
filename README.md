@@ -4,7 +4,7 @@
 
 ## 当前版本
 
-私网工作台默认打开智能对话。可通过 Multica 选择在线设备、执行工具、模型和项目，也可以查看设备资源、进行只读巡检和回看历史。单独启动监控服务只提供监控和巡检。完整接入见[部署与回滚](docs/deployment.md)。
+私网工作台默认打开智能对话。可通过 Multica 选择在线设备、执行工具、模型和项目，也可以查看设备资源、把设备采样加入对话草稿和回看历史。单独启动监控服务只提供监控和历史诊断。完整接入见[部署与回滚](docs/deployment.md)。
 
 ### 在同一段对话里换设备
 
@@ -16,10 +16,9 @@ EasyFleet 合并显示各执行会话的消息。切回原配置时会复用关�
 
 ### 构建和运行
 
-使用 Go 1.24+ 和有访问权限的 EasyAgent Server Core 源码。当前依赖是私有模块。将对应版本的模块放到相邻目录后，在项目根目录执行以下命令。已有 go.work 时直接使用现有工作区。
+使用 Go 1.24+，可直接构建，无需私有模块。
 
 ```sh
-go work init . ../easyagent-server-core
 go test ./...
 go build -trimpath -o easyfleet .
 ```
@@ -31,10 +30,8 @@ go build -trimpath -o easyfleet .
 | FLEET_ADDR | 绑定的 Tailnet IPv4 地址和端口，浏览器使用同一地址访问 |
 | FLEET_CLIENTS | 逗号分隔的客户端 Tailnet IPv4 白名单，配合网络访问策略 |
 | FLEET_BIELD | Bield 服务根地址，无末尾斜杠 |
-| EA_BASE_URL | 可信的 OpenAI 兼容模型网关根地址，程序追加 /v1/chat/completions |
-| EA_API_KEY、EA_MODEL | 网关访问凭据和模型名 |
 
-仅限可信个人设备使用。允许的客户端共享同一份历史，没有独立账号隔离。服务将用户问题、最近几轮对话、所选范围内的设备名称、指标摘要与告警标题交给配置的模型处理。运行目录中的 runs.json 持久保存问答，包含个人数据。请勿将运行目录放到公开站点或 Git 中。
+监控服务仅供可信个人设备使用。允许的客户端共享只读的旧诊断归档 runs.json，请勿公开运行目录。新对话和任务统一通过 Multica 创建。点「分析设备指标」将采样放入可编辑草稿，发送后由所选工具处理。
 
 ## 为什么做 EasyFleet
 
@@ -46,7 +43,7 @@ Tailscale 能把分散在不同网络里的设备连起来。EasyFleet 想把这
 
 ## 一个理想的使用场景
 
-在手机上打开中央对话，问一句「昨晚那个构建怎么样了？」
+在手机上打开智能对话，问一句「昨晚那个构建怎么样了？」
 
 > **家庭主机** · 构建 #42 于 08:16 失败。最后一条日志显示写入产物时磁盘空间不足。<br>
 > **开发笔记本** · 目前离线，最后一次上报在 07:50。<br>
@@ -60,10 +57,10 @@ Tailscale 能把分散在不同网络里的设备连起来。EasyFleet 想把这
 
 - **设备总览**　展示当前可见的 Tailscale 设备、系统、在线状态和最近上报时间。未安装采集端的设备也能出现在列表里。
 - **设备详情**　查看 CPU、内存和磁盘用量。区分网络在线、采集端可用和数据过期三种情况，缺失值显示为未知。
-- **中央对话**　用自然语言查询同一份状态数据。回答附设备和时间，支持跳回详情核对。模型不可用时仍能手动查看。
+- **智能对话**　用自然语言查询同一份状态数据。发送前可查看设备和采样时间。模型不可用时仍能手动查看。
 - **验收示例**　让一台在线主机停止上报。页面应保留最后一次采样并标明过期，回答「哪台机器空间最多」时应说明这台主机缺少最新数据。
 
-只读巡检不执行远程命令。智能对话可通过 Multica 调用执行设备上的工具，可能修改文件，具体取决于工具权限。
+查看指标和生成草稿不会执行远程命令。发送后，提示词中的只读要求不构成权限隔离。智能对话可通过 Multica 调用执行设备上的工具，可能修改文件，具体取决于工具权限。
 
 ## 架构方向
 
@@ -71,17 +68,16 @@ Tailscale 能把分散在不同网络里的设备连起来。EasyFleet 想把这
 flowchart TD
     UI[手机或电脑浏览器] --> Hub[统一工作台]
     Hub --> State[设备状态与历史记录]
-    Hub --> Chat[巡检智能体]
     Hub --> Router[设备选择与会话交接]
     Router --> Multica[Multica 调度服务]
     Multica --> Agents[各设备上的执行工具]
-    Chat -->|只读查询| State
+    State -->|用户选取采样| Router
     TS[Tailscale 设备清单] --> State
     Mac[macOS 采集端] -->|通过私网定期上报| State
     Linux[Linux 采集端] -->|通过私网定期上报| State
 ```
 
-当前以 Go 服务嵌入响应式网页，通过 Bield 的只读 API 获取采样，使用 EasyAgent Server Core 完成分析。
+当前以 Go 服务嵌入响应式网页，通过 Bield 的只读 API 获取采样，通过 Multica 调用用户选择的工具。EasyAgent 使用自定义运行时接入，和原生 Pi 分开选择。
 
 ## 后续路线
 
@@ -104,3 +100,9 @@ flowchart TD
 - 在 easyfleet 和 easyfleet-workbench 两个用户服务上设置相同的 `FLEET_SAMPLE_ID`（Bield 设备 ID）和 `FLEET_SAMPLE_FILE`（私有目录中的绝对路径）。不配置时关闭此功能。
 - 将 deploy/mac_metrics.py 放在目标用户的 ~/.local/share/easyfleet/ 下。将 deploy/metrics.plist 中的 __HOME__ 和 __URL__ 换成该用户主目录和专用 HTTPS 入口，保存为 ~/Library/LaunchAgents/asia.easyfleet.metrics.plist。通过 launchctl bootstrap 在该用户图形会话中加载。停止时使用 launchctl bootout 卸载该服务。
 - 每 30 秒上报 CPU、内存、磁盘、负载与开机时长。采样时间由 Mini 生成，读写时仅保留最近一小时，离线或超过两分钟不显示当前值。只补充 EasyFleet，不写入 Bield。通过 /api/status 和 /api/history/{id} 核对连续采样。
+
+### 多设备项目目录
+
+工作台通过每台设备的 Multica daemon ID 绑定目录。保留原有 `-directory-daemon` 给主目录服务，额外设备通过 `FLEET_FOLDER_PEERS=fleet-folders-mac=<Mac的daemon ID>,local=<Mini的daemon ID>` 映射，并逐台添加 `-location <daemon ID>=Projects`。每个远端使用不同的固定代理 Host 和独立队列。网关仅允许对应设备访问其专用 /_directories/ 入口，覆盖 Host，禁止将浏览器传入的 Host 用作设备身份。远端使用 deploy/directory.plist 和 deploy/directories.py。local 使用工作台运行账户的主目录，在本机调用 /usr/bin/python3。只有原主目录服务可上报独立采样。
+
+验收时依次切换设备，检查文件夹名称、进入下一级、选用后自动填名以及切换设备清除旧选择。目录选择范围不限制任务本身的执行权限。

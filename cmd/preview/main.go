@@ -15,8 +15,8 @@ import (
 
 var addr = "127.0.0.1:17402"
 
-var reads = regexp.MustCompile("^/(me|workspaces|projects|projects/[a-zA-Z0-9-]+/resources|agents|runtimes|runtimes/[a-zA-Z0-9-]+/models/[a-zA-Z0-9-]+|chat/sessions|chat/sessions/[a-zA-Z0-9-]+/(messages|pending-task))$")
-var writes = regexp.MustCompile("^/(projects|agents|runtimes/[a-zA-Z0-9-]+/models|chat/sessions|chat/sessions/[a-zA-Z0-9-]+/messages|tasks/[a-zA-Z0-9-]+/cancel)$")
+var reads = regexp.MustCompile("^/(tasks/[a-zA-Z0-9-]+/messages|me|workspaces|projects|projects/[a-zA-Z0-9-]+/resources|agents|runtimes|runtimes/[a-zA-Z0-9-]+/models/[a-zA-Z0-9-]+|chat/sessions|chat/sessions/[a-zA-Z0-9-]+/(messages|pending-task))$")
+var writes = regexp.MustCompile("^/(projects|projects/[a-zA-Z0-9-]+/resources|agents|runtimes/[a-zA-Z0-9-]+/models|chat/sessions|chat/sessions/[a-zA-Z0-9-]+/messages|tasks/[a-zA-Z0-9-]+/cancel)$")
 var monitor = regexp.MustCompile("^/api/(status|history/[a-zA-Z0-9_.-]+|jobs)$")
 
 func proxy(raw string, fleet bool) http.Handler {
@@ -45,6 +45,11 @@ func proxy(raw string, fleet bool) http.Handler {
 		}
 	}, ModifyResponse: func(r *http.Response) error {
 		r.Header.Del("Set-Cookie")
+		if !fleet && r.StatusCode == 200 && strings.HasPrefix(r.Request.URL.Path, "/api/tasks/") && strings.HasSuffix(r.Request.URL.Path, "/messages") {
+			if err := filterProgress(r); err != nil {
+				return err
+			}
+		}
 		r.Header.Del("Access-Control-Allow-Origin")
 		r.Header.Set("Cache-Control", "no-store")
 		if r.StatusCode >= 300 && r.StatusCode < 400 {
@@ -56,7 +61,7 @@ func proxy(raw string, fleet bool) http.Handler {
 }
 func workbenchAsset(path string) bool {
 	switch path {
-	case "/", "/logo.svg", "/app.js", "/icons.js", "/style.css", "/connect.js", "/fleet-config.js", "/dispatch.js", "/dispatch.css", "/mobile.css", "/pwa.js", "/sw.js", "/manifest.webmanifest", "/icon-180.png", "/icon-192.png", "/icon-512.png", "/icon-maskable.png":
+	case "/", "/rich.js", "/diagram.min.js", "/format.min.js", "/format.LICENSE.txt", "/logo.svg", "/app.js", "/icons.js", "/style.css", "/connect.js", "/fleet-config.js", "/dispatch.js", "/dispatch.css", "/mobile.css", "/pwa.js", "/sw.js", "/manifest.webmanifest", "/icon-180.png", "/icon-192.png", "/icon-512.png", "/icon-maskable.png":
 		return true
 	}
 	return false
@@ -64,7 +69,7 @@ func workbenchAsset(path string) bool {
 func handler(mc, fleet, static http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 		path := r.URL.Path
 		get := r.Method == "GET"
 		post := r.Method == "POST" && r.Header.Get("Origin") == "http://"+addr && r.Header.Get("X-Fleet") == "1"
@@ -90,7 +95,7 @@ func handler(mc, fleet, static http.Handler) http.Handler {
 				return
 			}
 		case monitor.MatchString(path):
-			if get || path == "/api/jobs" {
+			if get {
 				fleet.ServeHTTP(w, r)
 				return
 			}
@@ -114,6 +119,7 @@ func main() {
 	mc := flag.String("multica", "http://127.0.0.1:17881", "Multica API origin")
 	port := flag.Uint("port", 17402, "loopback preview port")
 	flag.Parse()
+
 	addr = fmt.Sprintf("127.0.0.1:%d", *port)
 	if *socket != "" {
 		serveGateway(proxy(*mc, false))

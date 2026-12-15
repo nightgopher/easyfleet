@@ -47,7 +47,7 @@ window.fleetMobile=(()=>{
   function render(){
     const sections=[['overview','工作台'],['agent','对话'],['projects','项目'],['devices','设备']]
     tabs.innerHTML=sections.filter(([k])=>pages[k]).map(([k,label])=>
-      '<button data-go="'+k+'"'+(k===page?' aria-current="page"':'')+'>'+icon(pages[k][1])+label+'</button>').join('')
+      '<button data-go="'+k+'"'+((k===page||k==='agent'&&page==='chat')?' aria-current="page"':'')+'>'+icon(pages[k][1])+label+'</button>').join('')
     $('#mobileNew').innerHTML=icon('plus')
     $('#mobileNew').hidden=!dispatch.enabled
     const greeting=$('.greeting')
@@ -55,7 +55,7 @@ window.fleetMobile=(()=>{
       const list=document.createElement('div')
       list.id='mobileRecent'
       greeting.after(list)
-      const recent=[...document.querySelectorAll('#recent [data-session]')].slice(0,2)
+      const recent=[...document.querySelectorAll('#recent [data-session]')].sort((a,b)=>a.dataset.rank-b.dataset.rank).slice(0,2)
       if(recent.length){
         list.innerHTML='<div class="recentTop"><b>继续对话</b><button type="button">全部 '+icon('chevron-right')+'</button></div>'
         list.querySelector('button').onclick=()=>$('#menu').click()
@@ -70,10 +70,10 @@ window.fleetMobile=(()=>{
   }
   // Do not move the control bar between pointer down and click on blur.
   document.addEventListener('pointerdown',e=>{
-    if(small.matches&&document.activeElement?.matches('textarea')&&e.target.closest('#submitTask,#mobileSettings,#send,#scope'))e.preventDefault()
+    if(small.matches&&document.activeElement?.matches('textarea')&&e.target.closest('#submitTask,#mobileSettings'))e.preventDefault()
   })
   document.addEventListener('click',e=>{
-    if(small.matches&&e.target.closest('#submitTask,#send')&&document.activeElement?.matches('textarea'))document.activeElement.blur()
+    if(small.matches&&e.target.closest('#submitTask')&&document.activeElement?.matches('textarea'))document.activeElement.blur()
   })
   function resize(){
     const vv=window.visualViewport

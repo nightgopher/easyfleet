@@ -11,7 +11,7 @@ if(parent!==window&&window.fleetParent){
       const res=await fetch('/_fleet/dispatch'+path,{
         method:data===undefined?'GET':'POST',cache:'no-store',redirect:'error',
         headers:{'Content-Type':'application/json','X-Fleet':'1','X-CSRF-Token':cookie('multica_csrf_session')||cookie('multica_csrf')||''},
-        body:JSON.stringify(data),signal:AbortSignal.timeout(18000)
+        body:JSON.stringify(data),signal:AbortSignal.timeout(path==='/folders'&&['clone','import'].includes(data?.op)?45000:18000)
       })
       if(res.ok&&res.status!==204)payload=await res.json()
       status=res.status

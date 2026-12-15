@@ -17,7 +17,7 @@ func TestPreviewRoutes(t *testing.T) {
 		want         int
 	}{
 		{"GET", "/dispatch/projects", true, 201}, {"GET", "/dispatch/projects/a-1/resources", true, 201}, {"POST", "/dispatch/projects", true, 201},
-		{"GET", "/", true, 200}, {"GET", "/api/status", true, 202}, {"GET", "/dispatch/runtimes", true, 201},
+		{"GET", "/api/jobs", true, 202}, {"POST", "/api/jobs", true, 404}, {"POST", "/api/approve", true, 404}, {"GET", "/", true, 200}, {"GET", "/api/status", true, 202}, {"GET", "/dispatch/runtimes", true, 201},
 		{"GET", "/dispatch/chat/sessions/a-1/pending-task", true, 201},
 		{"POST", "/dispatch/chat/sessions/a-1/messages", true, 201},
 		{"POST", "/dispatch/runtimes/a-1/models", true, 201},

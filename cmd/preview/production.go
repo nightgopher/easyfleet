@@ -1,12 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"flag"
-	"github.com/nightgopher/easyfleet/internal/telemetry"
 	"log"
 	"net"
 	"net/http"
@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/nightgopher/easyfleet/internal/telemetry"
 )
 
 var socket = flag.String("socket", "", "serve the HTTPS gateway on this private Unix socket")
@@ -21,18 +23,35 @@ var uiOrigin = flag.String("ui-origin", "", "EasyFleet HTTPS origin")
 var apiOrigin = flag.String("api-origin", "", "Multica HTTPS origin")
 var directoryDaemon = flag.String("directory-daemon", "", "one daemon bound to the gateway's single-device directory endpoint")
 
+type checkout struct {
+	Kind   string `json:"kind"`
+	Repo   string `json:"repo,omitempty"`
+	Head   string `json:"head,omitempty"`
+	Branch string `json:"branch,omitempty"`
+	Dirty  *bool  `json:"dirty,omitempty"`
+}
+type repoResult struct {
+	Staged  bool       `json:"staged,omitempty"`
+	Status  string     `json:"status,omitempty"`
+	Matches [][]string `json:"matches,omitempty"`
+	URL     string     `json:"url,omitempty"`
+}
 type listing struct {
-	Path    string   `json:"path"`
-	Parts   []string `json:"parts"`
-	Names   []string `json:"names"`
-	Root    string   `json:"root"`
-	Virtual bool     `json:"virtual"`
+	repoResult
+	Git     *checkout `json:"git,omitempty"`
+	Path    string    `json:"path"`
+	Parts   []string  `json:"parts"`
+	Names   []string  `json:"names"`
+	Root    string    `json:"root"`
+	Virtual bool      `json:"virtual"`
 }
 type directoryJob struct {
-	ID     string   `json:"id"`
-	Parts  []string `json:"parts"`
-	result chan *listing
-	ctx    context.Context
+	repoAction
+	Inspect bool     `json:"inspect,omitempty"`
+	ID      string   `json:"id"`
+	Parts   []string `json:"parts"`
+	result  chan *listing
+	ctx     context.Context
 }
 type broker struct {
 	jobs    chan *directoryJob
@@ -44,13 +63,42 @@ func jsonReply(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(v)
 }
-func (b *broker) directories(w http.ResponseWriter, r *http.Request, mc http.Handler) {
+func folderTarget(id string) string {
+	if id == "" {
+		return ""
+	}
+	if id == *directoryDaemon {
+		return "fleet-directory-peer"
+	}
+	for _, pair := range strings.Split(os.Getenv("FLEET_FOLDER_PEERS"), ",") {
+		host, daemon, ok := strings.Cut(pair, "=")
+		if ok && daemon == id && (host == "local" || strings.HasPrefix(host, "fleet-folders-")) {
+			return host
+		}
+	}
+	return ""
+}
+
+type directoryPool map[string]*broker
+
+func newPool() directoryPool {
+	pool := directoryPool{}
+	for id := range locations {
+		if host := folderTarget(id); host != "" && host != "local" {
+			pool[host] = newBroker()
+		}
+	}
+	return pool
+}
+func (pool directoryPool) directories(w http.ResponseWriter, r *http.Request, mc http.Handler) {
 	var f folderRequest
 	if json.NewDecoder(r.Body).Decode(&f) != nil || !f.valid() {
 		http.Error(w, "invalid selection", 400)
 		return
 	}
-	if *directoryDaemon == "" || f.Daemon != *directoryDaemon {
+	host := folderTarget(f.Daemon)
+	b := pool[host]
+	if b == nil && host != "local" {
 		http.NotFound(w, r)
 		return
 	}
@@ -67,14 +115,27 @@ func (b *broker) directories(w http.ResponseWriter, r *http.Request, mc http.Han
 		jsonReply(w, listing{Parts: []string{}, Names: roots, Root: "可访问的位置", Virtual: true})
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), f.timeout())
 	defer cancel()
+	if host == "local" {
+		cmd := directoryCommand(ctx, host, f.Parts[0])
+		body, _ := json.Marshal(f)
+		cmd.Stdin = bytes.NewReader(body)
+		raw, err := cmd.Output()
+		if err != nil || !json.Valid(raw) {
+			http.Error(w, "directory unavailable", 502)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write(raw)
+		return
+	}
 	var id [16]byte
 	if _, err := rand.Read(id[:]); err != nil {
 		http.Error(w, "unavailable", 503)
 		return
 	}
-	job := &directoryJob{hex.EncodeToString(id[:]), f.Parts, make(chan *listing, 1), ctx}
+	job := &directoryJob{repoAction: f.repoAction, ID: hex.EncodeToString(id[:]), Parts: f.Parts, Inspect: f.Inspect, result: make(chan *listing, 1), ctx: ctx}
 	b.waiting.Store(job.ID, job)
 	defer b.waiting.Delete(job.ID)
 	select {
@@ -115,9 +176,11 @@ func (b *broker) worker(w http.ResponseWriter, r *http.Request) {
 		}
 	case "/_directories/result":
 		var v struct {
+			repoResult
 			ID    string
 			Path  string
 			Names []string
+			Git   *checkout
 		}
 		if json.NewDecoder(r.Body).Decode(&v) != nil {
 			http.Error(w, "bad response", 400)
@@ -129,6 +192,18 @@ func (b *broker) worker(w http.ResponseWriter, r *http.Request) {
 			var data *listing
 			if v.Names != nil && strings.HasPrefix(v.Path, "/") && strings.HasSuffix(v.Path, "/"+strings.Join(j.Parts, "/")) {
 				data = &listing{Path: v.Path, Names: v.Names, Parts: j.Parts, Root: "可访问的位置"}
+				if j.Op != "" {
+					data.repoResult = v.repoResult
+					for _, match := range v.Matches {
+						if len(match) == 0 || match[0] != j.Parts[0] || !(folderRequest{Parts: match}).valid() {
+							data = nil
+							break
+						}
+					}
+				}
+				if j.Inspect || j.Op == "clone" || j.Op == "import" {
+					data.Git = v.Git
+				}
 				for _, n := range v.Names {
 					if !(folderRequest{Parts: []string{n}}).valid() {
 						data = nil
@@ -145,7 +220,7 @@ func (b *broker) worker(w http.ResponseWriter, r *http.Request) {
 }
 func production(mc http.Handler) http.Handler {
 	files := http.FileServer(http.Dir("web"))
-	b := newBroker()
+	pool := newPool()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -154,7 +229,7 @@ func production(mc http.Handler) http.Handler {
 		p := r.URL.Path
 		switch r.Host {
 		case "fleet-workbench":
-			w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-src "+*apiOrigin+"; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+			w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-src "+*apiOrigin+"; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 			if r.Method == "GET" || r.Method == "HEAD" {
 				switch p {
 				case "/fleet-config.js":
@@ -204,7 +279,7 @@ func production(mc http.Handler) http.Handler {
 					return
 				}
 				if post && sub == "/folders" {
-					b.directories(w, r, mc)
+					pool.directories(w, r, mc)
 					return
 				}
 				if (r.Method == "GET" && reads.MatchString(sub)) || (post && writes.MatchString(sub)) {
@@ -212,8 +287,13 @@ func production(mc http.Handler) http.Handler {
 					return
 				}
 			}
-		case "fleet-directory-peer":
-			if r.Method == "POST" && r.Header.Get("Origin") == "" {
+		default:
+			b := pool[r.Host]
+			if r.URL.Path == "/_directories/metrics" && r.Host != "fleet-directory-peer" {
+				http.NotFound(w, r)
+				return
+			}
+			if b != nil && r.Method == "POST" && r.Header.Get("Origin") == "" {
 				b.worker(w, r)
 				return
 			}

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"net/http"
@@ -10,6 +11,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	"github.com/nightgopher/easyfleet/deploy"
 )
 
 // Each target is explicitly paired with a Multica daemon by the operator.
@@ -37,26 +40,35 @@ func init() {
 	})
 }
 
-// Fixed command. Paths enter as JSON on stdin, never as shell arguments.
-// Walk relative to open descriptors so a symlink cannot escape the workspace.
-const folderScript = `python3 -c '
-import json,os,sys
-req=json.load(sys.stdin)
-home=os.path.expanduser("~")
-parts=req["parts"]
-flags=os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW
-fd=os.open(home,flags)
-for name in parts:
-    if not name or name.startswith(".") or "/" in name: sys.exit(2)
-    child=os.open(name,flags,dir_fd=fd)
-    os.close(fd)
-    fd=child
-with os.scandir(fd) as items:
-    names=sorted((e.name for e in items if not e.name.startswith(".") and e.is_dir(follow_symlinks=False)),key=str.casefold)
-print(json.dumps(dict(path=os.path.join(home,*parts),names=names,parts=parts,root="可访问的位置")))
-'`
+// The peer receives a fixed reader and an operator-authorized root. All other input is JSON.
+func shellQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", "'\\''") + "'"
+}
+func directoryCommand(ctx context.Context, host, root string) *exec.Cmd {
+	if host == "local" {
+		return exec.CommandContext(ctx, "/usr/bin/python3", "-I", "-B", "-c", deploy.DirectoryReader, "--once", root)
+	}
+	script := "python3 -I -B -c " + shellQuote(deploy.DirectoryReader) + " --once " + shellQuote(root)
+	return exec.CommandContext(ctx, "ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=6", "-o", "ClearAllForwardings=yes", "--", host, script)
+}
+
+type repoAction struct {
+	Head string `json:"head,omitempty"`
+	Op   string `json:"op,omitempty"`
+	Repo string `json:"repo,omitempty"`
+	URL  string `json:"url,omitempty"`
+}
+
+func (f folderRequest) timeout() time.Duration {
+	if f.Op == "clone" || f.Op == "import" {
+		return 40 * time.Second
+	}
+	return 12 * time.Second
+}
 
 type folderRequest struct {
+	repoAction
+	Inspect bool `json:"inspect"`
 	Initial bool
 	Daemon  string   `json:"daemon"`
 	Parts   []string `json:"parts"`
@@ -64,6 +76,36 @@ type folderRequest struct {
 
 func (f folderRequest) valid() bool {
 	if f.Parts == nil || len(f.Parts) > 40 {
+		return false
+	}
+	if f.Op != "" {
+		if f.Head != "" || f.Op == "import" {
+			h, e := hex.DecodeString(f.Head)
+			if e != nil || (len(h) != 20 && len(h) != 32) {
+				return false
+			}
+		}
+		digest, err := hex.DecodeString(f.Repo)
+		if f.Initial || f.Inspect || err != nil || len(digest) != 32 || len(f.Parts) == 0 {
+			return false
+		}
+		switch f.Op {
+		case "find":
+			if len(f.Parts) != 1 || f.URL != "" {
+				return false
+			}
+		case "origin":
+			if f.URL != "" {
+				return false
+			}
+		case "clone", "import":
+			if len(f.Parts) < 2 || len(f.URL) > 2048 || !strings.HasPrefix(f.URL, "https://") {
+				return false
+			}
+		default:
+			return false
+		}
+	} else if f.Repo != "" || f.URL != "" {
 		return false
 	}
 	for _, p := range f.Parts {
@@ -143,10 +185,10 @@ func browse(w http.ResponseWriter, r *http.Request, mc http.Handler) {
 		json.NewEncoder(w).Encode(map[string]any{"parts": []string{}, "root": "可访问的位置", "names": roots, "virtual": true})
 		return
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(r.Context(), f.timeout())
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "ssh", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=6", "-o", "ClearAllForwardings=yes", "--", host, folderScript)
-	b, _ := json.Marshal(map[string]any{"parts": f.Parts})
+	cmd := directoryCommand(ctx, host, f.Parts[0])
+	b, _ := json.Marshal(f)
 	cmd.Stdin = bytes.NewReader(b)
 	data, err := cmd.Output()
 	if err != nil || !json.Valid(data) {

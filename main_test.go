@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 	"time"
 )
@@ -25,19 +24,8 @@ func TestLive(t *testing.T) {
 		t.Fatal(s, e)
 	}
 }
-func TestSummary(t *testing.T) {
-	n := 12.3
-	if !strings.Contains(summary([]Point{{V: nil}, {V: &n}}), "1个分钟采样") {
-		t.Fatal("missing values counted")
-	}
+func TestInvalidHistoryID(t *testing.T) {
 	if _, err := history("../"); err == nil {
 		t.Fatal("invalid ID")
-	}
-}
-func TestForm(t *testing.T) {
-	w := httptest.NewRecorder()
-	start(w, httptest.NewRequest("POST", "/api/jobs", strings.NewReader("{}")))
-	if w.Code != 400 {
-		t.Fatal(w.Code)
 	}
 }

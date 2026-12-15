@@ -12,17 +12,31 @@ const path=require('node:path')
  const rs=['Mini','Mac','Alice'].map((name,i)=>({id:String(i),daemon_id:name,workspace_id:'w',owner_id:'u',status:'online',name:'Codex ('+name+')',provider:'codex'}))
  const agents=rs.map(r=>({id:'ag'+r.id,model:'example',workspace_id:'w',runtime_id:r.id,permission_mode:'private',owner_id:'u'}))
  const chats=[{id:'a',agent_id:'ag0',workspace_id:'w',creator_id:'u',title:'跨设备验收',status:'active',project_id:'pr'}]
- let restricted=false,fail=false
+ let restricted=false,fail=false,dirty=false,wrong=false,revision='1234567890',extra=false
  p.on('pageerror',e=>errors.push(String(e)))
  await p.route('**/*',async route=>{
   const req=route.request(),url=new URL(req.url()),x=url.pathname
   if(url.hostname!=='preview.test')return route.abort()
   if(!x.startsWith('/dispatch/')&&!x.startsWith('/api/'))return route.fulfill({path:path.join(__dirname,'../web',x==='/'?'index.html':x)})
   const body=req.postDataJSON()
-  let value=({'/api/status':{Devices:[]},'/api/jobs':[], '/dispatch/me':{id:'u'},'/dispatch/workspaces':[{slug:'easyfleet',id:'w'}],'/dispatch/runtimes':rs,'/dispatch/agents':agents,'/dispatch/chat/sessions':chats,'/dispatch/projects':{projects:[{title:'测试工程',workspace_id:'w',id:'pr'}]},'/dispatch/projects/pr/resources':{resources:rs.slice(0,restricted?1:3).map(r=>({resource_type:'local_directory',resource_ref:{daemon_id:r.daemon_id,local_path:'/test'}}))},'/dispatch/routing':{hosts:{Mini:{os:'linux',bound:false},Mac:{os:'mac',bound:false},Alice:{os:'mac',bound:true}},terms:[]},'/dispatch/threads':links})[x]||{}
+  let value=({'/api/status':{Devices:[]},'/api/jobs':[], '/dispatch/me':{id:'u'},'/dispatch/workspaces':[{slug:'easyfleet',id:'w'}],'/dispatch/runtimes':rs,'/dispatch/agents':agents,'/dispatch/chat/sessions':chats,'/dispatch/projects':{projects:[{title:'测试工程',visibility:'private',workspace_id:'w',id:'pr'}]},'/dispatch/projects/pr/resources':{resources:rs.slice(0,restricted?(extra?2:1):3).map(r=>({resource_type:'local_directory',resource_ref:{daemon_id:r.daemon_id,local_path:'/home/'+r.daemon_id+'/Projects/test'}}))},'/dispatch/routing':{hosts:{Mini:{os:'linux',bound:false},Mac:{os:'mac',bound:false},Alice:{os:'mac',bound:true}},terms:[]},'/dispatch/threads':links})[x]||{}
+  if(x==='/dispatch/folders'){
+   const mac=body.daemon==='Mac'
+   value=body.parts.length?{path:'/home/'+body.daemon+'/'+body.parts.join('/'),parts:body.parts,names:[],git:{kind:'git',head:mac?revision:'1234567890',repo:wrong&&mac?'other':'test',branch:'main',dirty:mac&&dirty}}:{names:['Projects'],parts:[],root:'可访问的位置',virtual:true}
+  }
+  if(x.endsWith('/pr/resources')&&body){
+   assert.deepEqual(body.resource_ref,{daemon_id:'Mac',local_path:'/home/Mac/Projects/test',execution_mode:'in_place'})
+   extra=true;value={id:'link'}
+  }
+  if(x.endsWith('/models'))value={status:'completed',models:[{id:'example'},{id:'fast',thinking:{supported_levels:[{value:'high'}]}}]}
+  if(x==='/dispatch/agents'&&body){
+   assert.equal(body.permission_mode,'private')
+   value={...body,workspace_id:'w',owner_id:'u',id:'preset'+agents.length}
+   agents.push(value)
+  }
   if(x==='/dispatch/chat/sessions'&&body){
    assert.equal(body.project_id,'pr')
-   value={...chats[0],...body,id:body.agent_id}
+   value={...chats[0],...body,id:data[body.agent_id]?'new'+chats.length:body.agent_id}
    chats.push(value);data[value.id]=[]
   }
   if(x==='/dispatch/threads'&&body)links.a={...body,members:[...new Set([...(links.a?.members||['a']),...body.members])]}
@@ -70,7 +84,79 @@ const path=require('node:path')
  await p.waitForFunction(()=>document.querySelector("#prompt").value==="先不发")
  assert.equal(await p.inputValue('#prompt'),'先不发')
  assert.equal(await p.evaluate(()=>document.body.scrollWidth),375)
+ await p.setViewportSize({width:1370,height:820})
+ assert.match(await p.innerText('#runContext'),/测试工程.*?Mini.*?example.*?test/s)
+ await click('#side');assert.equal(await p.isVisible('#rail'),false);await click('#side')
+ await click('[data-fold="pr"]');assert.equal(await p.isVisible('#recent .thread'),false)
+ await click('[data-fold="pr"]')
+ // Neither a different owner's preset nor an archived preset may be reused.
+ agents.push({...agents[0],id:'other',owner_id:'other',model:'fast',thinking_level:'high'},
+   {...agents[0],id:'old',archived_at:'yesterday',model:'fast',thinking_level:'high'})
+ await click('#changeTarget');await click('[data-pick="0"]')
+ await p.selectOption('[data-model="0"]','fast');await p.selectOption('[data-effort="0"]','high')
+ await p.fill('#nextTask','换模型');await click('#transferSend');await wait(7)
+ assert.equal(agents.length,6);assert.equal(agents.at(-1).thinking_level,'high')
+ assert.equal(await p.inputValue('#model'),'fast')
+ assert.equal(await p.locator('#recent .thread').count(),1)
+ await p.reload();await wait(7);assert.equal(await p.inputValue('#effort'),'high')
+ await click('#changeTarget');await click('[data-pick="0"]')
+ await p.selectOption('[data-model="0"]','example')
+ await p.fill('#nextTask','恢复');await click('#transferSend');await wait(8)
+ assert.equal(sent.at(-1).k,'a');assert.equal(chats.length,4)
+ chats.push({...chats[0],id:'temp',title:'测试记录',project_id:null})
+ data.temp=[]
+ await p.reload();await wait(8)
+ assert.equal(await p.locator('#recent .thread').count(),2)
+ assert.match(await p.innerText('#recent'),/临时工作区.*?测试记录/s)
+ await click('[data-startproject="pr"][data-starton="0"]')
+ assert.equal(await p.inputValue('#project'),'pr');assert.equal(await p.inputValue('#machine'),'Mini')
+ await p.selectOption('#model','fast');await p.selectOption('#effort','high')
+ await p.fill('#prompt','独立会话');await click('#submitTask');await wait(1)
+ assert.equal(agents.length,6);assert.equal(chats.length,6)
+ assert.equal(chats.at(-1).agent_id,'preset5')
+ assert.equal(await p.locator('#recent .thread').count(),3)
+ await click('[data-startproject="pr"][data-starton="0"]')
+ await p.selectOption('#machine','Mac')
+ await p.fill('#prompt','保留这段草稿')
+ await p.waitForSelector('#feedback button')
+ assert(await p.isDisabled('#submitTask'))
+ await click('#feedback button:has-text("关联 Mac 目录")')
+ await click('[data-browse="0"]')
+ await click('#browseDialog [data-open="0"]')
+ await click('#browseDialog [data-use]')
+ await p.waitForSelector('#candidate button')
+ await click('.copies .sheetTop button')
+ await click('#feedback button:has-text("切到 Mini")')
+ assert.equal(await p.inputValue('#machine'),'Mini')
+ assert.equal(await p.inputValue('#prompt'),'保留这段草稿')
+ await p.selectOption('#machine','Mac')
+ await click('#feedback button:has-text("使用临时工作区")')
+ assert.equal(await p.inputValue('#project'),'')
+ assert.equal(await p.inputValue('#prompt'),'保留这段草稿')
+ await click('[data-go="projects"]');await click('[data-copies]')
+ wrong=true
+ await click('[data-match="0"]')
+ await p.waitForFunction(()=>document.querySelector('.copies [role=status]').textContent.includes('仓库不同'))
+ assert.equal(await p.locator('#candidate button').count(),0)
+ wrong=false
+ await click('[data-match="0"]');await click('#candidate button')
+ await p.waitForFunction(()=>document.querySelectorAll('#boundCopies .copyLine').length===2)
+ assert(extra)
+ await click('.copies .sheetTop button');await click('#recent [data-session="a"]');await wait(8)
+ dirty=true
+ await click('#changeTarget');await click('[data-pick="1"]');await p.fill('#nextTask','检查版本')
+ await p.waitForSelector('#acceptVersion')
+ assert(await p.isDisabled('#transferSend'))
+ await p.check('#acceptVersion')
+ revision='2234567890'
+ const before=sent.length
+ await click('#transferSend')
+ await p.waitForFunction(()=>document.querySelector('#handoffError').textContent.includes('版本已变化'))
+ assert.equal(sent.length,before)
+ await click('#dismiss')
+ console.log('PASS: wrong origin blocked, project attachment, dirty checkout acknowledgement, version race')
  assert.deepEqual(errors,[])
+ console.log('PASS: project tree, temporary workspace, rail, switch model and effort, return, private reuse, independent history')
  console.log('PASS: handoff, filter, restore, parallel delegation, resume, failure fallback, project lock, mobile draft')
  }finally{await browser.close()}
 })()

@@ -67,3 +67,34 @@ func TestGatewayIntegration(t *testing.T) {
 		t.Fatal("timeout")
 	}
 }
+
+func TestSeparateDirectoryPeers(t *testing.T) {
+	old := *directoryDaemon
+	*directoryDaemon = "primary"
+	t.Setenv("FLEET_FOLDER_PEERS", "fleet-folders-second=second,local=host")
+	for _, id := range []string{"primary", "second", "host"} {
+		locations[id] = []string{"Projects"}
+	}
+	defer func() {
+		*directoryDaemon = old
+		for _, id := range []string{"primary", "second", "host"} {
+			delete(locations, id)
+		}
+	}()
+	pool := newPool()
+	a, b := pool["fleet-directory-peer"], pool["fleet-folders-second"]
+	if a == nil || b == nil || a == b || pool["local"] != nil || folderTarget("unknown") != "" {
+		t.Fatal("unexpected directory binding")
+	}
+	j := &directoryJob{ID: "pending", Parts: []string{"Projects"}, result: make(chan *listing, 1)}
+	a.waiting.Store(j.ID, j)
+	b.worker(httptest.NewRecorder(), httptest.NewRequest("POST", "/_directories/result", strings.NewReader(`{"id":"pending","path":"/other/Projects","names":[]}`)))
+	if _, ok := a.waiting.Load(j.ID); !ok || len(j.result) != 0 {
+		t.Fatal("response crossed peer boundary")
+	}
+	w := httptest.NewRecorder()
+	production(http.NotFoundHandler()).ServeHTTP(w, httptest.NewRequest("POST", "https://fleet-folders-second/_directories/metrics", strings.NewReader("{}")))
+	if w.Code != 404 {
+		t.Fatal("directory-only peer received telemetry access")
+	}
+}

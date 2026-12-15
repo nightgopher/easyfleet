@@ -6,7 +6,7 @@ const vm = require('node:vm')
 async function setup({status=200,history=false,auto=false}={}){
   const nodes = new Map()
   function $(key) {
-    if (!nodes.has(key)) nodes.set(key, {setAttribute(){},getAttribute(){},style:{},classList:{toggle(){}},value:''})
+    if (!nodes.has(key)) nodes.set(key, {buttons:[],append(b){this.buttons.push(b.textContent)},setAttribute(){},getAttribute(){},style:{},classList:{toggle(){}},value:''})
     return nodes.get(key)
   }
   const runtimes = ['a','b','z'].map(id=>({
@@ -31,7 +31,10 @@ async function setup({status=200,history=false,auto=false}={}){
     const path=url.split('?')[0].slice('/dispatch'.length)
     if(status!==200||fixtures.fail===path)return {ok:false,status:fixtures.fail?502:status,json:async()=>({})}
     let data=fixtures[path]
-    if(path==='/routing'&&opts.method==='POST'){
+    if(path==='/folders'&&fixtures.inspect){
+      const {daemon,parts}=JSON.parse(opts.body)
+      data=parts.length?{path:'/work/unit',git:fixtures.inspect[daemon]}:{names:['work']}
+    }else if(path==='/routing'&&opts.method==='POST'){
       fixtures.tags=JSON.parse(opts.body)
       data=fixtures.result||{platform:'mac',confidence:0.99}
     }else if(path.endsWith('/models'))data={status:'completed',models:path.includes('/z/')?[]:[{id:'test-model'}]}
@@ -43,7 +46,7 @@ async function setup({status=200,history=false,auto=false}={}){
     return {ok:true,status:200,json:async()=>data}
   }
   let tick,retry
-  const context=vm.createContext({$,fetch,AbortSignal,window:{fleetApiOrigin:"https://scheduler.example",addEventListener(){}},date:String,tile:String,setTimeout(fn){retry=fn},view:{},pages:{},document:{cookie:'',body:{dataset:{}},addEventListener(){}},
+  const context=vm.createContext({$,fetch,AbortSignal,window:{fleetApiOrigin:"https://scheduler.example",addEventListener(){}},date:String,tile:String,setTimeout(fn){retry=fn},view:{},pages:{},document:{createElement:()=>({}),cookie:'',body:{dataset:{}},addEventListener(){}},
     page:'agent',id:'',setInterval(fn){tick=fn},clearTimeout,online:()=>[],esc:String,icon:String,dot:String,go(){},toast:assert.fail})
   vm.runInContext(fs.readFileSync(__dirname+'/../web/dispatch.js','utf8')+';globalThis.app=dispatch',context)
   const app=context.app
@@ -75,13 +78,13 @@ test('changing device binds the next session to that device and rejects an uncon
   ])
 })
 
-test('a new runtime uses its reported label and a removed runtime cannot receive tasks', async()=>{
+test('only supported runtimes appear and a removed runtime cannot receive tasks', async()=>{
   const {$,tick,fixtures,nodes}=await setup()
   nodes.set('#choices :focus',null)
   const rs=fixtures['/runtimes']
   rs.push({...rs[0],name:'Example CLI (one)',provider:'unseen',id:'new'})
   await tick()
-  assert.match($('#choices').innerHTML,/Example CLI/)
+  assert.doesNotMatch($('#choices').innerHTML,/Example CLI/)
   rs.shift()
   await tick()
   $('#prompt').value='test'
@@ -96,7 +99,8 @@ test('project directory requires matching daemon and project ID is sent on sessi
   $('#prompt').value='test'
   $('#prompt').oninput()
   assert.equal($('#submitTask').disabled,true)
-  assert.match($('#feedback').textContent,/其他设备/)
+  assert.match($('#feedback').textContent,/one 尚未关联/)
+  assert.ok($('#feedback').buttons.includes('切到 two'))
   change('machine','two')
   await ready()
   assert.match($('#feedback').textContent,/work.unit/)
@@ -206,4 +210,42 @@ test('existing chats stay bound even when routing is available',async()=>{
   assert.equal(fixtures.tags,undefined)
   assert.equal(writes.length,1)
   assert.equal(writes[0][0],'/chat/sessions/s/messages')
+})
+
+test('automatic dispatch compares project copies and rechecks revision before sending',async()=>{
+  const {$,change,ready,enter,fixtures,submit,writes}=await preview('执行 xcrun')
+  fixtures['/projects/p/resources'].resources.push({resource_type:'local_directory',resource_ref:{daemon_id:'one',local_path:'/work/unit'}})
+  const clean={kind:'git',repo:'demo',head:'base',branch:'main',dirty:false}
+  fixtures.inspect={one:{...clean},two:{...clean,dirty:true}}
+  change('project','p');await ready()
+  await enter('执行 xcrun')
+  assert.match($('#recommendation').innerHTML,/未提交/)
+  assert.match($('#recommendation').innerHTML,/two 有改动/)
+  assert.ok($('#feedback').buttons.includes('切到 one'))
+  assert.ok($('#feedback').buttons.includes('切到 two'))
+  fixtures.inspect.two.dirty=false
+  await enter('执行 xcrun')
+  assert.match($('#recommendation').innerHTML,/推荐 two/)
+  fixtures.inspect.two.head=fixtures.inspect.one.head='updated'
+  await submit()
+  assert.match($('#recommendation').innerHTML,/版本已变化/)
+  assert.equal(writes.length,0)
+})
+
+test('manual discovery failure keeps only the current device catalog',async()=>{
+  const {$,fixtures,ready,change,context}=await setup()
+  const fetch=context.fetch
+  let timeout=false
+  context.fetch=(url,opts)=>url.startsWith('/dispatch/runtimes/a/models')?
+    Promise.resolve({ok:true,status:200,json:async()=>timeout?{status:'timeout'}:
+      {status:'completed',models:[{id:'test-model'},{id:'alice-only'}],cached:true,cached_at:'2020-01-01T00:00:00Z'}}):fetch(url,opts)
+  await $('#reloadModels').onclick()
+  assert.match($('#feedback').textContent,/分钟前的模型列表/)
+  timeout=true
+  await $('#reloadModels').onclick()
+  assert.match($('#choices').innerHTML,/alice-only/)
+  assert.match($('#feedback').textContent,/刷新超时.*保留上次列表/)
+  change('machine','two')
+  await ready()
+  assert.doesNotMatch($('#choices').innerHTML,/alice-only/)
 })
