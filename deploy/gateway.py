@@ -22,7 +22,7 @@ def insert(server, port, location, host):
       proxy_buffering off;
     }}
 """ + text[i:]
-insert(ui, f"{address}:443", r"~ ^/(?:|easyfleet-network\.py|logo\.svg|manifest\.webmanifest|icon-(?:180|192|512|maskable)\.png|(?:app|icons|dispatch|connect|fleet-config|pwa|sw|rich|format\.min|diagram\.min)\.js|format\.LICENSE\.txt|(?:style|dispatch|mobile)\.css)$", "fleet-workbench")
+insert(ui, f"{address}:443", r"~ ^/(?:|easyfleet-network\.py|easyfleet-mac\.zip|logo\.svg|manifest\.webmanifest|icon-(?:180|192|512|maskable)\.png|(?:app|icons|dispatch|connect|fleet-config|pwa|sw|rich|format\.min|diagram\.min)\.js|format\.LICENSE\.txt|(?:style|dispatch|mobile)\.css)$", "fleet-workbench")
 insert(mc, f"{address}:443", "^~ /_fleet/", "fleet-integration")
 insert(mc, f"{address}:17443", "^~ /_directories/", "fleet-directory-peer")
 print(text,end="")

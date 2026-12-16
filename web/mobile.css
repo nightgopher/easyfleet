@@ -399,3 +399,5 @@ main>header,.railhead{height:58px}
 .deviceWarning{display:block;width:100%;margin-bottom:14px;padding:12px;border-radius:10px;text-align:left;font-size:13px;background:var(--wash);color:var(--ink);border-left:3px solid #dc8c28}
 #sync.stale{display:flex;white-space:nowrap}
 @media(max-width:600px){#sync.stale{font-size:11px;gap:4px}}
+#networkSetup .primary{color:white;background:#08765f;display:inline-flex;align-items:center;gap:8px;padding:10px 14px;border-radius:10px;min-height:44px}
+#networkSetup ul{padding-left:18px;line-height:1.75;font-size:13px;color:var(--sub)}

@@ -11,3 +11,4 @@ node_modules/
 .DS_Store
 mac-samples.json
 workbench
+/web/easyfleet-mac.zip

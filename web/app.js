@@ -40,11 +40,15 @@ function deviceWarning(){
  return '<button class="deviceWarning" data-refresh>' + (snap?'设备同步中断 · 显示 '+snapshotLabel()+' 的快照':'暂时无法获取设备状态')+' · 重试</button>'
 }
 function networkSetup(open){
- return '<details id="networkSetup" '+(open?'open':'')+'><summary>新设备接入 · 私网直连</summary>'+
-  '<p>新 Mac 请先加入私网并启动一次 Clash Verge Rev。下载助手，检查脚本后在终端运行。需要 Python 3，执行时会备份配置并短暂重启已运行的 Clash。</p>'+
-  '<a href="/easyfleet-network.py" download="easyfleet-network.py">下载 Mac 直连助手</a>'+
-  '<pre>python3 ~/Downloads/easyfleet-network.py --apply</pre>'+
-  '<p>仅配置 EasyFleet、Multica、Magpie、EasyAgent 和 Bield 的直连规则。不会授予设备访问权限。完成后重新打开工作台。</p></details>'
+ return '<details id="networkSetup" '+(open?'open':'')+'><summary>新设备接入 · Mac</summary>'+
+  '<p>先加入已获准的私网，准备好 Python 3。解压后双击「开始接入.command」，跟随提示完成授权。已有设备可以先运行「检查状态.command」。</p>'+
+  '<a class="primary" href="/easyfleet-mac.zip" download="easyfleet-mac.zip">'+icon('laptop')+'下载 Mac 接入助手</a>'+
+  '<ul><li>私网 · 检查工作台，按需备份配置并重启 Clash Verge</li>'+
+  '<li>Multica · 安装命令行工具，登录并连接执行端</li>'+
+  '<li>Magpie · 验证模型目录，新机可由可信 Mac 单独授权</li>'+
+  '<li>Quiet · 登录并申请可信设备确认，按需下载 personal-vault</li></ul>'+
+  '<p>未完成的步骤可以重新运行。已有目录不会自动合并。</p>'+
+  '<a href="/easyfleet-network.py" download="easyfleet-network.py">仅下载私网直连助手</a></details>'
 }
 function rail(){
  const open=$('aside details:not(.allDevices)')?.open,all=$('.allDevices')?.open
