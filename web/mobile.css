@@ -392,3 +392,10 @@ main>header,.railhead{height:58px}
 #voiceBar button{min-height:44px;padding:0 9px;color:inherit;white-space:nowrap}
 #voiceBar #voiceFinish{border-radius:10px;background:var(--accent);color:white;font-weight:600}
 #voiceBar[hidden],#voiceMic[hidden],#voiceFinish[hidden]{display:none}
+#networkSetup{margin:0 0 16px;border:1px solid var(--line);border-radius:12px;padding:12px 14px;font-size:14px;overflow-wrap:anywhere}
+#networkSetup summary,#networkSetup a{cursor:pointer;color:var(--accent);font-weight:600}
+#networkSetup pre{white-space:pre-wrap;overflow-wrap:anywhere;user-select:all;background:var(--wash);padding:10px;border-radius:8px}
+#networkSetup p{font-size:13px;line-height:1.65;margin:10px 0}
+.deviceWarning{display:block;width:100%;margin-bottom:14px;padding:12px;border-radius:10px;text-align:left;font-size:13px;background:var(--wash);color:var(--ink);border-left:3px solid #dc8c28}
+#sync.stale{display:flex;white-space:nowrap}
+@media(max-width:600px){#sync.stale{font-size:11px;gap:4px}}

@@ -30,11 +30,28 @@ function meters(d){
 function box(d){
  return '<button class="box" data-device="'+esc(d.ID)+'"><div class="title"><span class="tile">'+icon(kind(d))+dot(d.Online)+'</span><div><b class="truncate">'+esc(d.Name)+'</b><small>'+esc(os(d))+' · '+(d.Online?'在线':'离线')+(d.Self?' · 主机':'')+dispatch.badge(d)+'</small></div>'+icon('chevron-right')+'</div>'+meters(d)+'</button>'
 }
+let receivedAt
+function snapshotLabel(){
+ const t=new Date(snap?.GeneratedAt)
+ return clock(snap?.GeneratedAt&&Number.isFinite(+t)?t:receivedAt)
+}
+function deviceWarning(){
+ if(!offline)return ''
+ return '<button class="deviceWarning" data-refresh>' + (snap?'设备同步中断 · 显示 '+snapshotLabel()+' 的快照':'暂时无法获取设备状态')+' · 重试</button>'
+}
+function networkSetup(open){
+ return '<details id="networkSetup" '+(open?'open':'')+'><summary>新设备接入 · 私网直连</summary>'+
+  '<p>新 Mac 请先加入私网并启动一次 Clash Verge Rev。下载助手，检查脚本后在终端运行。需要 Python 3，执行时会备份配置并短暂重启已运行的 Clash。</p>'+
+  '<a href="/easyfleet-network.py" download="easyfleet-network.py">下载 Mac 直连助手</a>'+
+  '<pre>python3 ~/Downloads/easyfleet-network.py --apply</pre>'+
+  '<p>仅配置 EasyFleet、Multica、Magpie、EasyAgent 和 Bield 的直连规则。不会授予设备访问权限。完成后重新打开工作台。</p></details>'
+}
 function rail(){
  const open=$('aside details:not(.allDevices)')?.open,all=$('.allDevices')?.open
- $('#sync').innerHTML=offline?'<i class="dot bad"></i>待同步':dot(true)+clock(snap.GeneratedAt)+' 更新'
+ $('#sync').classList.toggle('stale',offline)
+ $('#sync').innerHTML=offline?'<i class="dot bad"></i>'+(snap?'上次 '+snapshotLabel():'同步中断'):dot(true)+snapshotLabel()+' 更新'
  const context=page==='agent'&&dispatch.enabled
- $('#rail').innerHTML='<div class="railhead"><strong>'+(context?'执行详情':'设备状态')+'</strong><span>'+online().length+' / '+devices.length+' 在线</span><button data-refresh aria-label="刷新指标">'+icon('refresh-cw')+'</button></div><div class="railbody"><div id="runContext"></div>'+(context?'<details class="allDevices" '+(all?'open':'')+'><summary>查看全部设备</summary>':'')+(offline?'<p class="warning">数据连接中断，请刷新</p>':online().map(box).join(''))+(devices.some(d=>!d.Online)?'<details '+(open===false?'':'open')+'><summary>离线设备 · '+(devices.length-online().length)+'</summary>'+devices.filter(d=>!d.Online).map(d=>'<button class="off" data-device="'+esc(d.ID)+'">'+icon(kind(d))+'<span class="truncate">'+esc(d.Name)+'</span>'+dot(false)+'</button>').join('')+'</details>':'')+'<a href="/bield" target="_blank" rel="noopener noreferrer">'+icon('panels-top-left')+'打开 Bield 看板 '+icon('external-link')+'</a>'+(context?'</details>':'')+'</div>'
+ $('#rail').innerHTML='<div class="railhead"><strong>'+(context?'执行详情':'设备状态')+'</strong><span>'+(snap?(offline?'上次 ':'')+online().length+' / '+devices.length+' 在线':'待同步')+'</span><button data-refresh aria-label="刷新指标">'+icon('refresh-cw')+'</button></div><div class="railbody"><div id="runContext"></div>'+(context?'<details class="allDevices" '+(all?'open':'')+'><summary>查看全部设备</summary>':'')+deviceWarning()+online().map(box).join('')+(devices.some(d=>!d.Online)?'<details '+(open===false?'':'open')+'><summary>离线设备 · '+(devices.length-online().length)+'</summary>'+devices.filter(d=>!d.Online).map(d=>'<button class="off" data-device="'+esc(d.ID)+'">'+icon(kind(d))+'<span class="truncate">'+esc(d.Name)+'</span>'+dot(false)+'</button>').join('')+'</details>':'')+'<a href="/bield" target="_blank" rel="noopener noreferrer">'+icon('panels-top-left')+'打开 Bield 看板 '+icon('external-link')+'</a>'+(context?'</details>':'')+'</div>'
  dispatch.renderContext()
 }
 function sidebar(){
@@ -44,7 +61,7 @@ function sidebar(){
    $('#fresh').innerHTML=icon('plus')+('新对话')
    $('.cap').textContent='项目对话'
  }
- const navHTML=Object.entries(pages).filter(([k])=>k!=='meetings'&&k!=='tasks'&&(!dispatch.enabled||k!=='chat')).map(([k,[n,i]])=>'<button class="'+((page===k||page==='meetings'&&k==='agent'||page==='chat'&&k==='tasks')?'active':'')+'" data-go="'+k+'" title="'+esc(n)+'" aria-label="'+esc(n)+'">'+icon(i)+'<span>'+esc(n)+'</span>'+(k==='devices'?'<em>'+devices.length+'</em>':'')+'</button>').join('')
+ const navHTML=Object.entries(pages).filter(([k])=>k!=='meetings'&&k!=='tasks'&&(!dispatch.enabled||k!=='chat')).map(([k,[n,i]])=>'<button class="'+((page===k||page==='meetings'&&k==='agent'||page==='chat'&&k==='tasks')?'active':'')+'" data-go="'+k+'" title="'+esc(n)+'" aria-label="'+esc(n)+'">'+icon(i)+'<span>'+esc(n)+'</span>'+(k==='devices'?'<em>'+(snap?devices.length:'—')+'</em>':'')+'</button>').join('')
  const nav=$('#nav')
  if(nav._html!==navHTML){nav.innerHTML=navHTML;nav._html=navHTML}
  if(dispatch.enabled)return dispatch.history()
@@ -174,10 +191,11 @@ function display(){
  if(page==='roles')return dispatch.expertCenter(id)
  if(page==='chat')archive()
  else if(page==='tasks')taskpage()
- else if(offline)view.innerHTML='<button data-refresh>数据暂时不可用，点击重试</button>'
+ else if(!snap)view.innerHTML=deviceWarning()+(page==='devices'?networkSetup($('#networkSetup')?.open):'')
  else if(page==='overview')overview()
  else if(device(id))detail(device(id))
- else view.innerHTML='<div class="section"><h1>全部设备 · '+devices.length+'</h1></div><div class="grid">'+devices.map(box).join('')+'</div>'
+ else view.innerHTML='<div class="section"><h1>全部设备 · '+devices.length+'</h1></div>'+networkSetup($('#networkSetup')?.open)+'<div class="grid">'+devices.map(box).join('')+'</div>'
+ if(snap&&offline&&['overview','devices'].includes(page))view.insertAdjacentHTML('afterbegin',deviceWarning())
 }
 let focusRun=''
 function route(){
@@ -196,11 +214,15 @@ function route(){
 }
 async function refresh(){
  if(reading)return;reading=true
- try{snap=await api('status');devices=snap.Devices;offline=false}catch{offline=true;devices=[];snap=null}
+ try{
+   const next=await api('status',{cache:'no-store',signal:AbortSignal.timeout(8000)})
+   if(!Array.isArray(next?.Devices)||!next.Devices.every(d=>d&&typeof d.ID==='string'))throw Error('设备列表无效')
+   snap=next;devices=next.Devices;receivedAt=new Date();offline=false
+ }catch{offline=true}
  reading=false;rail();sidebar()
  if(!page||['agent','projects','chat','roles','meetings'].includes(page))return
  display()
- if(chartID)getHistory(chartID)
+ if(chartID&&!offline)getHistory(chartID)
 }
 
 async function loadJobs(){jobs=await api('jobs')}
@@ -307,5 +329,5 @@ function applyTheme(){
 $('#theme').onclick=()=>{themeMode=(themeMode+1)%3;applyTheme();try{localStorage.setItem('fleet.appearance',themeMode)}catch{}}
 systemDark.addEventListener('change',applyTheme);applyTheme()
 window.onhashchange=route
-async function boot(){await Promise.all([dispatch.init(),refresh(),loadJobs().catch(()=>{})]);route();$('#launch')?.remove();document.body.removeAttribute('data-starting');setInterval(refresh,15000)}
+async function boot(){await Promise.all([dispatch.init(),refresh(),loadJobs().catch(()=>{})]);route();$('#launch')?.remove();document.body.removeAttribute('data-starting');window.addEventListener('online',refresh);setInterval(refresh,15000)}
 boot()

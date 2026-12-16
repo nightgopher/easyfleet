@@ -196,3 +196,14 @@ Mini 在服务用户配置目录的 easyfleet/knowledge 下按用户和项目隔
 HTTPS 工作台需要浏览器麦克风权限。点击输入框右侧的麦克风开始录音，点击「转文字」或等待 60 秒自动转写。取消录音会在本地丢弃音频，转写开始后取消仅丢弃结果。识别结果追加到当前草稿，确认后手动发送或排队。
 
 工作台通过 Multica 登录和配对设备所有者校验后，将单声道 16 kHz PCM 交给 Mini 上的工作台服务。服务以运行账号调用个人客户端的 SenseVoiceSmall 模型，音频经 Magpie 发至模型提供方。工作台不将音频写入会话或项目。代理需允许语音请求体至少 2.6 MB，超时需覆盖 38 秒的推理窗口。只在设备和网络允许的情况下录入适合发送给模型的内容。
+
+### 开发设备入职时配置私网
+
+新 Mac 加入已批准的 Tailscale 私网后，先启动一次 Clash Verge Rev。若使用其他客户端或系统，按下方域名清单核对分流，不运行这个 Mac 助手。接入目录助手和调度前，在当前登录用户下执行以下步骤。
+
+1. 从「设备中心 → 新设备接入 · 私网直连」下载助手。尚不能进入工作台时，从已核验的 EasyFleet 代码目录直接运行 `python3 web/easyfleet-network.py --apply`。下载版命令为 `python3 ~/Downloads/easyfleet-network.py --apply`。不需要 sudo。
+2. 助手给全局 Script.js 增加五个精确的 DOMAIN 直连规则，并在 Clash 内映射到 Mini 的 100.64.0.1。域名为 easyfleet、multica、magpie、easyagent、bield 加 .hwj123hwj.asia。仅将系统能正确解析到 Mini 的域名加入 Verge 的 system_proxy_bypass。保留其他例外、订阅和原代理开关。系统 DNS 不可用时，非代理程序还需要私网 DNS。
+3. 应用时会短暂重启正在运行的 Clash，操作前结束重要下载。重新打开工作台，确认显示同步时间。去掉 --apply 可以检查生成配置的规则顺序。单独验证请求是否可达，模型 API 未登录返回 401 属正常现象。设备身份、模型授权和网关访问范围另行管理。
+4. 需要回退时退出 Clash，从执行时打印的 before-easyfleet-* 备份目录将 Script.js 恢复到 profiles/，verge.yaml 恢复到上级配置目录，然后启动 Clash。若之后改过其他设置，应先比较差异。
+
+设备遥测失败时只保留当前页面内存中的最后一次快照，刷新页面不会恢复历史缓存。页面每 15 秒重试，网络恢复事件也会触发刷新。
