@@ -32,6 +32,7 @@ const path=require('node:path')
   if(x.endsWith('/a/upload')){
    uploads.push(body);value={id:'img'+uploads.length}
   }
+  if(x.endsWith('/img2/image'))value={src:'data:image/png;base64,'+uploads[0].data}
   if(x.endsWith('/img1/image')){downloads++;value={src:'data:image/png;base64,'+uploads[0].data}}
   if(x.endsWith('/pending-task'))value=active?{task_id:'main',status:'running',supports_queue:true,can_supplement:cap,queued_tasks:queue}:{}
   if(x.endsWith('/a/messages')){
@@ -103,6 +104,7 @@ const path=require('node:path')
  // Paste + drop at phone width, remove a file, queue image-only, reload history.
  await p.evaluate(async()=>{
    const canvas=document.createElement('canvas')
+   canvas.width=1440;canvas.height=940
    const blob=await new Promise(done=>canvas.toBlob(done))
    const dt=new DataTransfer()
    dt.items.add(new File([blob],'截图.png',{type:'image/png'}))
@@ -133,6 +135,24 @@ const path=require('node:path')
  await click('#stopTurn')
  await p.waitForSelector('#stopTurn',{state:'hidden'})
  assert(!active)
+ data.a.push({role:'assistant',content:'活动战报',created_at:new Date().toISOString(),attachments:[{filename:'预览.png',id:'img2'}]})
+ await p.reload()
+ const preview=p.locator('.reply .historyImage')
+ await preview.scrollIntoViewIfNeeded()
+ await p.waitForFunction(()=>document.querySelector('.reply .historyImage img')?.naturalWidth===1440)
+ for(const width of [320,390,970,1440]){
+   await p.setViewportSize({width,height:780})
+   const dims=await preview.evaluate(button=>{
+     const img=button.querySelector('img'),article=button.closest('article')
+     return [img.width,img.height,article.clientWidth,article.querySelector('.by img').width]
+   })
+   assert(dims[0]>=Math.min(600,dims[2]-12)&&dims[0]<=dims[2],JSON.stringify(dims))
+   assert(Math.abs(dims[1]-dims[0]*940/1440)<2)
+   assert(dims[3]<=24)
+   await preview.click()
+   assert.equal(await p.locator('.photoZoom img').evaluate(img=>img.naturalWidth),1440)
+   await click('.photoZoom button')
+ }
  assert.deepEqual(errors,[])
  console.log('PASS queue, reload, prioritize, edit, steer, conditional remove, stop, mobile')
  }finally{await browser.close()}
