@@ -12,6 +12,7 @@ const path=require('node:path')
  const rs=['Mini','Mac','Alice'].map((name,i)=>({id:String(i),daemon_id:name,workspace_id:'w',owner_id:'u',status:'online',name:'Codex ('+name+')',provider:'codex'}))
  const agents=rs.map(r=>({id:'ag'+r.id,model:'example',workspace_id:'w',runtime_id:r.id,permission_mode:'private',owner_id:'u'}))
  const chats=[{id:'a',agent_id:'ag0',workspace_id:'w',creator_id:'u',title:'跨设备验收',status:'active',project_id:'pr'}]
+ let downloads=0
  const uploads=[]
  let queue=[],active=true,cap=true,conflict=false,seq=0
  p.on('pageerror',e=>errors.push(String(e)))
@@ -24,7 +25,7 @@ const path=require('node:path')
   if(x.endsWith('/a/upload')){
    uploads.push(body);value={id:'img'+uploads.length}
   }
-  if(x.endsWith('/img1/image'))value={src:'data:image/png;base64,'+uploads[0].data}
+  if(x.endsWith('/img1/image')){downloads++;value={src:'data:image/png;base64,'+uploads[0].data}}
   if(x.endsWith('/pending-task'))value=active?{task_id:'main',status:'running',supports_queue:true,can_supplement:cap,queued_tasks:queue}:{}
   if(x.endsWith('/a/messages')){
    if(body){
@@ -104,9 +105,12 @@ const path=require('node:path')
  assert(!await p.isVisible('[data-queue-op=edit]'))
  data.a.push({role:'user',content:'截图',created_at:new Date().toISOString(),attachments:[{filename:'截图.png',id:'img1'}]})
  queue=[]
+ await p.waitForFunction(()=>document.querySelector('.historyImage img')?.naturalWidth>0)
+ assert.equal(downloads,0,'sent image should reuse local bytes')
  await p.reload()
  await p.locator('.historyImage').scrollIntoViewIfNeeded()
  await p.waitForFunction(()=>document.querySelector('.historyImage img')?.naturalWidth>0)
+ assert.equal(downloads,1,'reload uses authenticated history')
  await click('.historyImage')
  await click('.photoZoom button')
  await click('#stopTurn')

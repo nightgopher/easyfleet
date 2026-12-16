@@ -1887,9 +1887,24 @@ const dispatch = (() => {
       if(e.dataTransfer.files.length){e.preventDefault();add(e.dataTransfer.files)}
     }
   }
-  function historyFiles(files){
+  // Only reuse previews for the submitting user and the exact native session.
+  // Bound by count and bytes. No localStorage, service worker or disk cache.
+  const sentPreviews=new Map()
+  const previewKey=(session,id)=>JSON.stringify([user?.id,session,id])
+  function rememberPreview(session,item){
+    if(!imageName(item.file.name))return
+    sentPreviews.set(previewKey(session,item.id),{src:item.src,size:item.file.size})
+    let total=0
+    for(const item of sentPreviews.values())total+=item.size
+    while(total>48*1024*1024||sentPreviews.size>24){
+      const first=sentPreviews.keys().next().value
+      total-=sentPreviews.get(first).size
+      sentPreviews.delete(first)
+    }
+  }
+  function historyFiles(files,session){
     return (files||[]).map(f=>imageName(f.filename)&&/^[a-z0-9-]+$/i.test(f.id)?
-      '<button type="button" class="historyImage" data-photo="'+esc(f.id)+'" title="'+esc(f.filename)+'">加载图片…</button>':
+      '<button type="button" class="historyImage" data-source="'+esc(session)+'" data-photo="'+esc(f.id)+'" title="'+esc(f.filename)+'">加载图片…</button>':
       '<small class="fileLabel">'+esc(f.filename)+'</small>').join('')
   }
   let watcher
@@ -1897,11 +1912,13 @@ const dispatch = (() => {
     watcher?.disconnect()
     const buttons=pane.querySelectorAll?.('[data-photo]')
     if(!buttons?.length)return
+    const local=btn=>sentPreviews.get(previewKey(btn.dataset.source,btn.dataset.photo))
     const load=async btn=>{
       watcher?.unobserve(btn)
       btn.disabled=true
       try{
-        const {src}=await call('/attachments/'+btn.dataset.photo+'/image')
+        const preview=local(btn)
+        const src=preview?await preview.src:(await call('/attachments/'+btn.dataset.photo+'/image')).src
         if(!/^data:image\/(png|jpeg|gif|webp);base64,/.test(src))throw Error()
         btn.innerHTML='<img alt="">';btn.firstChild.src=src;btn.firstChild.alt=btn.title
         btn.onclick=()=>zoom(src,btn.title)
@@ -1912,6 +1929,7 @@ const dispatch = (() => {
     buttons.forEach(btn=>{
       const old=prior.get(btn.dataset.photo)
       if(old)btn.replaceWith(old)
+      else if(local(btn))load(btn)
       else watcher.observe(btn)
     })
   }
@@ -2216,7 +2234,7 @@ const dispatch = (() => {
         pane.innerHTML=rows.map((m,i)=>'<article class="'+(m.role==='user'?'mine':'reply')+'">'+
           (m.role==='user'?'':'<div class="by"><img alt="" src="/logo.svg">'+esc(labelFor(m.source))+'</div>')+
           '<div class="bubble">'+(m.role!=='user'&&window.fleetRich?window.fleetRich.render:esc)(m.content|| (m.failure_reason?'任务未完成':'（无文本回复）'))+'</div>'+
-          historyFiles(m.attachments)+
+          historyFiles(m.attachments,m.source)+
           (m.locationInfo?'<details class="referenceList"><summary>本轮设备与服务位置</summary><pre>'+esc(m.locationInfo)+'</pre></details>':'')+
           (m.references?'<details class="referenceList"><summary>随本条发送的项目资料</summary><pre>'+esc(m.references)+'</pre></details>':'')+
           (m.failure_reason?'<small class="warning">执行失败 · '+esc(m.failure_reason).slice(0,300)+'</small>':'')+
@@ -2374,6 +2392,7 @@ const dispatch = (() => {
       const sent=await call('/chat/sessions/'+encodeURIComponent(key)+'/messages',body)
       if(!original)record((mode?modes[mode]:'手动指定')+' · 已提交 → '+host(selected),tool(selected)+' · '+(model||'默认模型'))
       if(files.length){
+        for(const item of files)if(sent.attachment_ids?.includes(item.id))rememberPreview(key,item)
         fileDrafts.delete(sourceDraft)
         if(!body.attachment_ids.every(id=>sent.attachment_ids?.includes(id)))toast('消息已发送，部分附件未确认绑定，请核对历史记录')
       }

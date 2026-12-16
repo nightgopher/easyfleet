@@ -1,0 +1,90 @@
+package daemon
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+)
+
+var fleetImageID = regexp.MustCompile("^[a-zA-Z0-9-]+$")
+
+// Only use the claim's attachment metadata and task credential, never user text
+// or the daemon's PAT. The caller already owns and cleans the task temp dir.
+func (c *Client) fleetImages(ctx context.Context, task *Task, provider, dir string) ([]string, error) {
+	if provider != "codex" || task.WorkspaceSlug != "easyfleet" || task.ChatSessionID == "" || len(task.ChatMessageAttachments) == 0 {
+		return nil, nil
+	}
+	var images []string
+	var rest []ChatAttachmentMeta
+	for _, a := range task.ChatMessageAttachments {
+		ext := map[string]string{"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/gif": ".gif"}[strings.ToLower(a.ContentType)]
+		if ext == "" {
+			rest = append(rest, a)
+			continue
+		}
+		if len(images) >= 6 || !fleetImageID.MatchString(a.ID) {
+			return nil, fmt.Errorf("invalid chat image or too many images")
+		}
+		token, err := taskScopedAuthToken(*task)
+		if err != nil {
+			return nil, err
+		}
+		file, err := c.fleetImage(ctx, task, token, a, dir, ext)
+		if err != nil {
+			return nil, fmt.Errorf("准备第 %d 张图片失败，请重试: %w", len(images)+1, err)
+		}
+		images = append(images, file)
+	}
+	task.ChatMessageAttachments = rest
+	return images, nil
+}
+
+func (c *Client) fleetImage(ctx context.Context, t *Task, token string, a ChatAttachmentMeta, dir, ext string) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, "GET", c.baseURL+"/api/attachments/"+a.ID+"/download", nil)
+	if err != nil {
+		return "", err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("X-Workspace-ID", t.WorkspaceID)
+	req.Header.Set("X-Agent-ID", t.AgentID)
+	req.Header.Set("X-Task-ID", t.ID)
+	c.setIdentityHeaders(req)
+	client := http.Client{Transport: c.client.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("attachment HTTP %d", resp.StatusCode)
+	}
+	const limit = 8 << 20
+	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return "", err
+	}
+	if len(data) > limit || !strings.EqualFold(http.DetectContentType(data), a.ContentType) {
+		return "", fmt.Errorf("invalid image type or size")
+	}
+	f, err := os.CreateTemp(dir, "image-*"+ext)
+	if err != nil {
+		return "", err
+	}
+	_, err = f.Write(data)
+	closeErr := f.Close()
+	if err != nil {
+		return "", err
+	}
+	if closeErr != nil {
+		return "", closeErr
+	}
+	return filepath.Abs(f.Name())
+}

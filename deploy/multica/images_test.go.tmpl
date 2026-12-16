@@ -1,0 +1,46 @@
+package daemon
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+)
+
+func TestFleetImages(t *testing.T) {
+	n := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n++
+		if r.Header.Get("Authorization") != "Bearer mat_fixture" || r.Header.Get("X-Task-ID") != "test" {
+			t.Error("wrong task")
+		}
+		if r.URL.Path == "/api/attachments/bad/download" {
+			w.WriteHeader(403)
+			return
+		}
+		w.Write([]byte("\x89PNG\r\n\x1a\n"))
+	}))
+	defer server.Close()
+	c := NewClient(server.URL)
+	dir := t.TempDir()
+	task := Task{ID: "test", AuthToken: "mat_fixture", WorkspaceSlug: "easyfleet", ChatSessionID: "c", ChatMessageAttachments: []ChatAttachmentMeta{{ID: "a", ContentType: "image/png", Filename: "../../unsafe.png"}, {ID: "b", ContentType: "text/plain"}, {ID: "c", ContentType: "image/png"}}}
+	if _, err := c.fleetImages(context.Background(), &task, "claude", dir); err != nil || n != 0 {
+		t.Fatal("scope")
+	}
+	paths, err := c.fleetImages(context.Background(), &task, "codex", dir)
+	if err != nil || len(paths) != 2 || paths[0] == paths[1] || len(task.ChatMessageAttachments) != 1 || task.ChatMessageAttachments[0].ID != "b" {
+		t.Fatal(paths, err)
+	}
+	for _, p := range paths {
+		info, err := os.Stat(p)
+		if err != nil || info.Mode().Perm() != 0600 || !strings.HasPrefix(p, dir+"/") {
+			t.Fatal("unsafe file")
+		}
+	}
+	task.ChatMessageAttachments = []ChatAttachmentMeta{{ID: "bad", ContentType: "image/png"}}
+	if _, err := c.fleetImages(context.Background(), &task, "codex", dir); err == nil {
+		t.Fatal("silently dropped image")
+	}
+}

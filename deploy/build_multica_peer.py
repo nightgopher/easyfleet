@@ -109,6 +109,36 @@ func TestFleetChatLock(t *testing.T) {
         if body.count(token) != 1:
             raise SystemExit('Unexpected upstream code in '+name)
         overlay(name,body.replace(token,token+'\n'+code))
+    # Deliver original images directly to the Codex app-server, including on resume.
+    def patch(name, edits, package=source):
+        body = (package/name).read_text()
+        for before, after in edits:
+            if body.count(before)!=1: raise SystemExit('Unexpected image input code in '+name)
+            body = body.replace(before, after)
+        overlay(name, body)
+        if package!=source:
+            replacements[str(package/name)] = replacements.pop(str(source/name))
+    templates=Path(__file__).parent/'multica'
+    for name in ('images.go','images_test.go'):
+        overlay('fleet_'+name,(templates/(name+'.tmpl')).read_text())
+    start='prompt, skillInvocation := buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)'
+    opts='execOpts := agent.ExecOptions{'
+    patch('daemon.go',[
+        (start,'''fleetImages, imageErr := d.client.fleetImages(ctx, &task, provider, taskTempDir)
+        if imageErr!=nil {return TaskResult{},imageErr}
+        '''+start),
+        (opts,opts+'\nFleetImages: fleetImages,'),
+    ])
+    agent=server/'pkg/agent'
+    field='type ExecOptions struct {'
+    patch('agent.go',[(field,field+'\n FleetImages []string')],agent)
+    marker='turnParams := map[string]any{'
+    turn='codexTurnInput(turnPrompt, opts.ResumeExpected, resumed, opts.ResumeContinuityNotice)'
+    patch('codex.go',[(turn,'fleetInput'),(marker,'fleetInput := '+turn+'''
+        for _, path := range opts.FleetImages {
+            fleetInput = append(fleetInput,map[string]any{"type":"localImage","path":path})
+        }
+        '''+marker)],agent)
     manifest = directory / 'overlay.json'
     manifest.write_text(json.dumps({'Replace':replacements}))
     def run(*args):
