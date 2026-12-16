@@ -238,7 +238,7 @@ func production(mc http.Handler) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		if !strings.HasSuffix(r.URL.Path, "/upload") || r.Host != "fleet-integration" {
+		if r.Host != "fleet-integration" || (!strings.HasSuffix(r.URL.Path, "/upload") && r.URL.Path != "/_fleet/dispatch/voice") {
 			r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
 		}
 		p := r.URL.Path
@@ -298,6 +298,10 @@ func production(mc http.Handler) http.Handler {
 				}
 				if sub == "/routing" && (post || r.Method == "GET") {
 					routing(w, r, mc)
+					return
+				}
+				if post && sub == "/voice" {
+					voice(w, r, mc)
 					return
 				}
 				if post && sub == "/meetings" {

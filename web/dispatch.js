@@ -48,7 +48,7 @@ const dispatch = (() => {
     const csrf=name=>document.cookie.split('; ').find(c=>c.startsWith(name+'='))?.slice(name.length+1)
     const response=typeof window!=='undefined'&&window.fleetRequest?await window.fleetRequest(path,data):await fetch('/dispatch'+path,{
       method:data===undefined?'GET':'POST',headers:{'X-Fleet':'1','X-CSRF-Token':csrf('multica_csrf_session')||csrf('multica_csrf')||'','Content-Type':'application/json'},
-      body:JSON.stringify(data),cache:'no-store',signal:AbortSignal.timeout((/\/(upload|image)$/.test(path)?60000:path==='/folders'&&['clone','import'].includes(data?.op)?45000:18000))
+      body:JSON.stringify(data),cache:'no-store',signal:AbortSignal.timeout((/\/(upload|image|voice)$/.test(path)?60000:path==='/folders'&&['clone','import'].includes(data?.op)?45000:18000))
     })
     if(!response.ok){
       const err=new Error(({401:'请登录 Multica，再刷新工作台',403:'当前账号没有操作权限',409:'任务状态已变化，请刷新',413:'附件超过网关大小限制',415:'附件格式不支持',502:'调度服务暂时不可用，请稍后重试'})[response.status]||'调度请求失败（'+response.status+'）')
@@ -2036,11 +2036,115 @@ const dispatch = (() => {
       else watcher.observe(btn)
     })
   }
-  const writerHTML=()=>'<div class="writer"><div id="turnQueue" hidden></div><form id="compose"><input id="fileInput" hidden type="file" multiple accept=".png,.jpg,.jpeg,.webp,.gif,.pdf,.txt,.md,.json,.log,.csv"><div id="fileTray" hidden></div><textarea id="prompt" rows="1" maxlength="16000" placeholder="描述任务，或直接提问…" aria-label="给选定设备发送任务"></textarea><div id="recommendation" role="status" hidden></div><div class="controlbar"><button type="button" id="addFile" aria-label="添加图片或文件" title="粘贴、拖入或选择附件，单个不超过 8 MB">'+icon('plus')+'</button><button type="button" id="citeKnowledge" hidden title="引用项目知识" aria-label="引用项目知识">知识</button><button id="mobileSettings"  type="button" aria-label="执行设置" aria-haspopup="dialog"></button><div id="choices"></div><button id="steerTurn" type="button" title="尝试补充到本轮，若已结束则作为新消息发送" hidden>立即补充</button><button id="submitTask" type="submit" aria-label="发送任务"></button><button type="button" id="stopTurn" title="停止当前执行" aria-label="停止当前执行" hidden><span class="square"></span></button></div></form><div class="under"><span id="feedback" role="status"></span><small><span id="keyHint">Enter 发送 · Shift + Enter 换行</span></small></div><details class="routeLog"><summary>调度记录 · 本机最近 30 条</summary><div id="routeHistory"></div></details></div>'
+  // Capture only while the originating composer remains visible. Downsample
+  // locally so iOS and Android use the same transport without codec plugins.
+  function setupVoice(box){
+    const mic=$('#voiceMic'),bar=$('#voiceBar'),label=$('#voiceLabel'),finish=$('#voiceFinish')
+    let active
+    const valid=s=>active===s&&box.isConnected&&s.key===draftKey()&&s.user===user?.id
+    function release(s){
+      clearTimeout(s.limit)
+      clearInterval(s.clock)
+      if(s.node)s.node.onaudioprocess=null
+      s.stream?.getTracks().forEach(t=>t.stop())
+      if(s.ctx&&s.ctx.state!=='closed')s.ctx.close().catch(()=>{})
+      s.ctx=null
+    }
+    function reset(s,message){
+      if(active!==s)return
+      active=null
+      release(s)
+      document.removeEventListener('visibilitychange',s.hide)
+      window.removeEventListener('pagehide',s.cancel)
+      s.observer.disconnect()
+      bar.hidden=true
+      mic.hidden=false
+      finish.onclick=null
+      bar.querySelector('#voiceCancel').onclick=null
+      if(box.isConnected){state();if(message)toast(message)}
+    }
+    async function transcribe(s){
+      if(!valid(s)||s.done)return
+      s.done=true
+      release(s)
+      if(s.length<5400)return reset(s,'录音太短，请再说一次')
+      if(!s.samples.subarray(0,s.length).some(v=>Math.abs(v)>8))return reset(s,'没有录到声音，请检查麦克风后再试')
+      label.textContent='正在转文字…'
+      finish.hidden=true
+      let binary=''
+      const bytes=new Uint8Array(s.samples.buffer,0,s.length*2)
+      for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192))
+      try{
+        const {text}=await call('/voice',{pcm:btoa(binary)})
+        if(!valid(s))return
+        const gap=box.value&&!/\s$/.test(box.value)?' ':''
+        if(box.value.length+gap.length+text.length>box.maxLength)return reset(s,'文字超过输入上限，请先缩短草稿')
+        box.value+=gap+text
+        box.oninput()
+        box.scrollTop=box.scrollHeight
+        reset(s)
+      }catch(e){
+        if(valid(s))reset(s,({401:e.message,403:e.message,422:'没听清，请再说一次',429:'语音识别繁忙，请稍后再试'})[e.status]||'语音识别失败，请检查网络后重试')
+      }
+    }
+    mic.onclick=async()=>{
+      if(active||busy||checking)return
+      const Audio=window.AudioContext||window.webkitAudioContext
+      if(!Audio||!navigator.mediaDevices?.getUserMedia)return toast('请用支持麦克风的浏览器打开 HTTPS 工作台')
+      const s=active={key:draftKey(),user:user?.id,length:0,samples:new Int16Array(16000*60)}
+      s.cancel=()=>reset(s)
+      s.hide=()=>{if(document.hidden&&!s.done)s.cancel()}
+      s.observer=new MutationObserver(()=>{if(!valid(s))s.cancel()})
+      s.observer.observe(document.body,{childList:true,subtree:true})
+      document.addEventListener('visibilitychange',s.hide)
+      window.addEventListener('pagehide',s.cancel)
+      bar.hidden=false
+      mic.hidden=finish.hidden=true
+      label.textContent='等待麦克风权限…'
+      bar.querySelector('#voiceCancel').onclick=s.cancel
+      state()
+      try{
+        const ctx=s.ctx=new Audio()
+        const resume=ctx.resume()
+        resume.catch(()=>{})
+        const stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1}})
+        if(!valid(s)){stream.getTracks().forEach(t=>t.stop());return reset(s)}
+        s.stream=stream
+        await resume
+        if(!valid(s))return reset(s)
+        stream.getAudioTracks()[0].onended=()=>{if(!s.done)reset(s,'录音中断，请重试')}
+        const source=ctx.createMediaStreamSource(stream)
+        const node=s.node=ctx.createScriptProcessor(2048,1,1)
+        let sum=0,count=0,phase=0
+        node.onaudioprocess=e=>{
+          if(!valid(s)||s.done)return
+          const data=e.inputBuffer.getChannelData(0)
+          for(const v of data){
+            sum+=v;count++;phase+=16000
+            if(phase>=ctx.sampleRate){
+              s.samples[s.length++]=Math.max(-32768,Math.min(32767,Math.round(sum/count*32768)))
+              phase-=ctx.sampleRate;sum=count=0
+              if(s.length===s.samples.length){transcribe(s);break}
+            }
+          }
+        }
+        source.connect(node)
+        node.connect(ctx.destination)
+        finish.hidden=false
+        finish.onclick=()=>transcribe(s)
+        const tick=()=>{label.textContent='录音中 · '+Math.floor(s.length/16000)+' / 60 秒'}
+        tick()
+        s.clock=setInterval(tick,500)
+        s.limit=setTimeout(()=>transcribe(s),60000)
+      }catch(e){reset(s,e.name==='NotAllowedError'?'请在浏览器设置中允许麦克风访问':'无法启动麦克风，请检查设备和权限')}
+    }
+  }
+  const writerHTML=()=>'<div class="writer"><div id="turnQueue" hidden></div><form id="compose"><input id="fileInput" hidden type="file" multiple accept=".png,.jpg,.jpeg,.webp,.gif,.pdf,.txt,.md,.json,.log,.csv"><div id="fileTray" hidden></div><div class="voiceRow"><textarea id="prompt" rows="1" maxlength="16000" placeholder="描述任务，或直接提问…" aria-label="给选定设备发送任务"></textarea><button type="button" id="voiceMic" aria-label="语音输入" title="语音输入 · 通过 Magpie 转成草稿"><svg width="21" height="21" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3"/></svg></button></div><div id="voiceBar" hidden><span id="voiceLabel" role="status"></span><button type="button" id="voiceCancel">取消</button><button type="button" id="voiceFinish">转文字</button></div><div id="recommendation" role="status" hidden></div><div class="controlbar"><button type="button" id="addFile" aria-label="添加图片或文件" title="粘贴、拖入或选择附件，单个不超过 8 MB">'+icon('plus')+'</button><button type="button" id="citeKnowledge" hidden title="引用项目知识" aria-label="引用项目知识">知识</button><button id="mobileSettings"  type="button" aria-label="执行设置" aria-haspopup="dialog"></button><div id="choices"></div><button id="steerTurn" type="button" title="尝试补充到本轮，若已结束则作为新消息发送" hidden>立即补充</button><button id="submitTask" type="submit" aria-label="发送任务"></button><button type="button" id="stopTurn" title="停止当前执行" aria-label="停止当前执行" hidden><span class="square"></span></button></div></form><div class="under"><span id="feedback" role="status"></span><small><span id="keyHint">Enter 发送 · Shift + Enter 换行</span></small></div><details class="routeLog"><summary>调度记录 · 本机最近 30 条</summary><div id="routeHistory"></div></details></div>'
   function setupWriter(key,text){
     const box=$('#prompt')
     box.value=text
     setupFiles(box)
+    setupVoice(box)
     showRecords()
     box.oninput=e=>{
       if(current&&threadReady&&!pending?.task_id&&!readingSession&&!readError&&!busy&&!e?.isComposing&&e?.data==='@'&&/(^|\s)@$/.test(box.value)){
@@ -2238,7 +2342,7 @@ const dispatch = (() => {
     const reason=blocked()
     showRoute()
     if($('#keyHint'))$('#keyHint').textContent=(stop?(followUp()?'Enter 排队':'等待本轮结束'):auto()&&!plan?'Enter 推荐':'Enter 发送')+' · Shift + Enter 换行'
-    btn.disabled=checking||busy||!!readError||readingSession||!!reason||!promptText()||(stop&&!followUp())
+    btn.disabled=$('#voiceBar')?.hidden===false||checking||busy||!!readError||readingSession||!!reason||!promptText()||(stop&&!followUp())
     btn.classList.toggle('routing',auto())
     btn.innerHTML=auto()?(checking?'核对中':plan?'确认发送':'推荐设备'):busy?icon('loader'):stop?'排队':icon('arrow-up')
     btn.setAttribute('aria-label',auto()?btn.innerHTML:stop?'加入队列':'发送任务')
@@ -2437,6 +2541,7 @@ const dispatch = (() => {
     finally{busy=false;controls();if(epoch===turn)read(epoch)}
   }
   async function send(steer=false){
+    if($('#voiceBar')?.hidden===false)return
     const files=pickedFiles(),content=promptText()
     if(current&&content==='/handoff'){if(pending?.task_id){toast('请在本轮结束后交接');return}if(threadReady){$('#prompt').value='';handoff()}return}
     if(!content||busy||checking||blocked()||readingSession||(pending?.task_id&&!followUp()))return

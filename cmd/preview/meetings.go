@@ -11,12 +11,12 @@ import (
 	"time"
 )
 
-// Only the Multica owner of the operator-paired daemon can use the shared bot.
-func meetings(w http.ResponseWriter, r *http.Request, mc http.Handler) {
+// Shared services are restricted to the owner of the paired daemon.
+func requireOwner(w http.ResponseWriter, r *http.Request, mc http.Handler) string {
 	var me struct{ ID string }
 	if status := lookup(mc, r, "me", "", &me); status != 200 {
 		w.WriteHeader(status)
-		return
+		return ""
 	}
 	var list []struct {
 		Daemon string `json:"daemon_id"`
@@ -24,7 +24,7 @@ func meetings(w http.ResponseWriter, r *http.Request, mc http.Handler) {
 	}
 	if status := lookup(mc, r, "runtimes", "owner=me", &list); status != 200 {
 		w.WriteHeader(status)
-		return
+		return ""
 	}
 	allowed := false
 	for _, v := range list {
@@ -35,6 +35,14 @@ func meetings(w http.ResponseWriter, r *http.Request, mc http.Handler) {
 	}
 	if !allowed {
 		w.WriteHeader(403)
+		return ""
+	}
+	return me.ID
+}
+
+func meetings(w http.ResponseWriter, r *http.Request, mc http.Handler) {
+	owner := requireOwner(w, r, mc)
+	if owner == "" {
 		return
 	}
 	home, _ := os.UserHomeDir()
@@ -48,7 +56,7 @@ func meetings(w http.ResponseWriter, r *http.Request, mc http.Handler) {
 		return
 	}
 	req, _ := http.NewRequestWithContext(r.Context(), "POST", "http://meeting/", bytes.NewReader(data))
-	req.Header.Set("X-Owner", me.ID)
+	req.Header.Set("X-Owner", owner)
 	res, err := client.Do(req)
 	if err != nil {
 		w.WriteHeader(503)

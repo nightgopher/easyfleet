@@ -384,3 +384,11 @@ main>header,.railhead{height:58px}
 .libraryPane input[type=search],.libraryPane select{max-width:100%}
 .libraryPane pre{overflow-wrap:anywhere;white-space:pre-wrap}
 @media(max-width:600px){#citeKnowledge{min-height:40px}#projectKnowledge{padding-inline:5px}}
+.voiceRow,#voiceBar{display:flex;gap:6px;align-items:flex-start}
+.voiceRow #prompt{min-width:0;flex:1}
+#voiceMic{width:44px;height:44px;flex:none;border-radius:50%;color:var(--accent);background:var(--wash);border:1px solid var(--line)}
+#voiceBar{align-items:center;background:var(--wash);border-radius:12px;padding:3px 5px 3px 10px;font-size:13px;color:var(--accent)}
+#voiceLabel{flex:1}
+#voiceBar button{min-height:44px;padding:0 9px;color:inherit;white-space:nowrap}
+#voiceBar #voiceFinish{border-radius:10px;background:var(--accent);color:white;font-weight:600}
+#voiceBar[hidden],#voiceMic[hidden],#voiceFinish[hidden]{display:none}
