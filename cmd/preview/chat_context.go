@@ -106,7 +106,7 @@ func locationText(t executionTarget, project string, i *infrastructure, hosts ma
 	}
 	if slices.Contains(i.Services, "Magpie") {
 		if local {
-			lines = append(lines, "仅限本机诊断的 Magpie 模型列表 "+i.Models+"。")
+			lines = append(lines, "仅限 Mini 本机诊断、勿用于应用的模型列表 "+i.Models+"。")
 		}
 		gateway := i.Gateway
 		if host.Bound {
@@ -117,10 +117,12 @@ func locationText(t executionTarget, project string, i *infrastructure, hosts ma
 		} else {
 			lines = append(lines, "Magpie 统一模型网关 MAGPIE_BASE_URL="+gateway+"（含 /v1）。应用联调无需新建 Multica 任务。")
 			if host.Bound {
-				lines = append(lines, "只用本设备专用 HTTPS 入口，勿直连 Mini 内部端口。~/.local/bin/fleet-magpie models 可检查模型目录，进程内解析并校验证书，应用直连需另验 DNS。")
+				lines = append(lines, "只用本设备专用 HTTPS 入口，勿直连 Mini 内部端口。客户端进程内解析并校验证书，应用直连需另验 DNS。")
 			}
-			lines = append(lines, "先核对实际服务目录、分支及项目配置。只通过获准的项目后端使用 MAGPIE_API_KEY（Bearer）。不要输出密钥、索取明文、借用工具凭据或自行开启演示站调用。缺授权就报告缺项。401 查认证，403 查权限，超时查网络。",
-				"GET /models 选择模型 ID。按需用合成或获准的数据实测 POST /embeddings（向量）、/chat/completions（文本或 image_url 视觉）、/audio/transcriptions（语音）。目录可见不等于推理成功。")
+			lines = append(lines,
+				"个人统一授权已部署。仅在任务需要模型联调时，先核对实际服务目录、分支，直接运行 ~/.local/bin/fleet-magpie models 获取模型 ID。个人客户端自动鉴权，即使没有项目 MAGPIE_API_KEY 也可调用，无需用户提供密钥。",
+				"同一命令改用 embeddings 或 chat/completions（含 image_url 视觉）子命令，标准输入传非流式 JSON。audio/transcriptions 从标准输入读取 WAV，以 MAGPIE_ASR 指定模型。只用合成或获准的数据。目录可见不等于推理成功。",
+				"应用可通过该客户端调用。禁止读取、展示或复制授权文件，不向网页、公开演示站或未授权服务开放调用。401 查个人授权，403 查权限，超时查网络。")
 		}
 	}
 	return strings.Join(lines, "\n")

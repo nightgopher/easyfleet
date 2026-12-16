@@ -65,6 +65,9 @@ func TestForwardChatContext(t *testing.T) {
 	if strings.Count(result, locationMark) != 1 || !strings.HasPrefix(result, input+locationMark) || !strings.Contains(result, ":17443/v1") || !strings.Contains(result, "Project") || strings.Contains(result, "旧地址") || strings.Contains(result, "13425") || strings.Contains(result, "never-include") {
 		t.Fatal(result)
 	}
+	if !strings.Contains(result, "fleet-magpie models") || !strings.Contains(result, "自动鉴权") {
+		t.Fatal(result)
+	}
 	if !got.Steer || got.Submission != "abc" || len(got.Attachments) != 1 || got.Attachments[0] != "image" {
 		t.Fatal(got)
 	}

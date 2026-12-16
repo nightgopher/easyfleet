@@ -147,7 +147,19 @@ deploy/publish-infrastructure.sh "$QUIET_INVENTORY" "$INFRA_DAEMON_ID" "$MINI_SS
 
 已登记的执行端按绑定状态接收应用入口。网关说明作为本轮环境上下文附在消息中，不更改原工具的系统指令。只在任务要求联调时使用。模型名、凭据、可用性不从工作台聊天状态推断。
 
-Alice 的 deploy/fleet-magpie 安装在 ~/.local/bin，使用进程内解析和 HTTPS 主机名验证，不修改系统 DNS。将 deploy/magpie-peer.conf 置于 Mini 网关 http 块内原 Multica 监听之后，执行 nginx -t 并平滑重载。只允许指定设备访问四个模型接口。工作台只提供变量名称，不读取或分发密钥。网关授权与 Multica 登录及工具自身登录互相独立。客户端从当前项目环境读取 MAGPIE_API_KEY，models 输出模型 ID，embeddings 与 chat/completions 从标准输入接收 JSON，audio/transcriptions 读取 WAV 并使用 MAGPIE_ASR。未设项目授权仅允许 models 做匿名连通检查。无身份校验的演示站不要接入付费模型。
+### 个人模型授权
+
+Mac、Alice 和 Mini 都在用户目录安装 `deploy/fleet-magpie`。在任意项目中运行 `~/.local/bin/fleet-magpie models` 查询模型 ID，或用合成数据验证向量调用。
+
+```sh
+printf '%s' '{"model":"ea-free/BAAI/bge-m3","input":"hello"}' | ~/.local/bin/fleet-magpie embeddings
+```
+
+`embeddings` 和 `chat/completions` 从标准输入读取非流式 JSON，后者支持 image_url。`audio/transcriptions` 读取 WAV 并使用 MAGPIE_ASR。仅发送合成或获准的数据。仅调用此客户端的程序使用个人授权，工具登录与 Multica 登录独立。禁止将客户端接入未鉴权演示站。
+
+客户端优先使用显式 MAGPIE_API_KEY，否则使用当前用户的 `~/.config/easyfleet/personal/`（0700）内的 gateway.key（0600）和 port（Mac 与 Mini 为 443，Alice 为 17443）。不向全局 shell、项目、提示词或日志写入密钥。同一系统用户的进程可使用该授权。三台设备共用额度，付费模型会计费。轮换时在 Mini 运行实例的配置目录（HOME 指向 ~/.local/share/ea-magpie）管理 EasyFleet-Personal，关闭管理、签发、MCP 和记忆权限。撤销会同时影响三台设备。
+
+客户端在进程内解析并校验 HTTPS 主机名，不修改系统 DNS。Alice 使用独立入口。将 deploy/magpie-peer.conf 置于 Mini 网关 http 块内原 Multica 监听之后，执行 nginx -t 并平滑重载。只允许指定设备访问四个模型接口。
 
 ### 对话附件
 

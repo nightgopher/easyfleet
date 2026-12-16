@@ -1,36 +1,94 @@
 #!/usr/bin/python3 -I
-"""Alice project API client. Preserve TLS identity without editing system DNS."""
-import os, sys, http.client, socket, ssl, json
+"""Personal model API client. Use only the approved Mini HTTPS endpoints."""
+import http.client
+import json
+import os
+from pathlib import Path
+import socket
+import ssl
+import stat
+import sys
+
+HOST = "magpie.hwj123hwj.asia"
+ROOT = Path.home() / ".config/easyfleet/personal"
+LIMIT = 32 << 20
+
+
 class Gateway(http.client.HTTPSConnection):
     def connect(self):
-        raw=socket.create_connection(("100.64.0.1",17443),timeout=12)
-        self.sock=ssl.create_default_context().wrap_socket(raw,server_hostname=self.host)
+        with socket.create_connection(("100.64.0.1", self.port), timeout=12) as raw:
+            self.sock = ssl.create_default_context().wrap_socket(raw, server_hostname=HOST)
         self.sock.settimeout(90)
-if len(sys.argv)!=2 or sys.argv[1] not in ("models","embeddings","chat/completions","audio/transcriptions"):
-    sys.exit("Usage: fleet-magpie models | embeddings | chat/completions | audio/transcriptions (JSON or WAV on stdin)")
-path=sys.argv[1]
-key=os.environ.get("MAGPIE_API_KEY")
-if not key and path!="models":sys.exit("缺少项目 MAGPIE_API_KEY，未发送请求")
-if path=="audio/transcriptions" and not os.environ.get("MAGPIE_ASR"):sys.exit("缺少 MAGPIE_ASR")
-headers={"Authorization":"Bearer "+key} if key else {}
-body=None
-if path!="models":
-    body=sys.stdin.buffer.read((32<<20)+1)
-    if not body or len(body)>32<<20:sys.exit("需提供请求正文，最大 32 MiB")
-    headers["Content-Type"]="application/json"
-    if path=="audio/transcriptions":
-        boundary=os.urandom(16).hex()
-        part=lambda name: ('--'+boundary+'\r\nContent-Disposition: form-data; name="'+name+'"').encode()
-        body=(part("model")+b"\r\n\r\n"+os.environ["MAGPIE_ASR"].encode()+b"\r\n"+part("file")+b'; filename="audio.wav"\r\nContent-Type: audio/wav\r\n\r\n'+body+b'\r\n--'+boundary.encode()+b'--\r\n')
-        headers["Content-Type"]="multipart/form-data; boundary="+boundary
+
+
+def credentials():
+    port = 17443  # backwards compatibility for the original Alice-only client
+    cfg = ROOT / "port"
+    if cfg.exists():
+        port = int(cfg.read_text().strip())
+        if port not in (443, 17443):
+            sys.exit("设备网关端口配置有误")
+    key = os.environ.get("MAGPIE_API_KEY")
+    if not key and cfg.exists():
+        with os.fdopen(os.open(ROOT / "gateway.key", os.O_RDONLY | os.O_NOFOLLOW), "rb") as f:
+            info = os.fstat(f.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                    or info.st_mode & 0o077 or not 1 <= info.st_size <= 4096):
+                sys.exit("个人授权文件权限或格式不正确")
+            key = f.read().decode("ascii").strip()
+    if key and (not key.isascii() or not key.isprintable() or " " in key):
+        sys.exit("授权格式不正确")
+    return port, key
+
+
+def payload(path):
+    if path == "models":
+        return None, {}
+    data = sys.stdin.buffer.read(LIMIT + 1)
+    if not data or len(data) > LIMIT:
+        sys.exit("需提供请求正文，最大 32 MiB")
+    if path != "audio/transcriptions":
+        return data, {"Content-Type": "application/json"}
+    model = os.environ.get("MAGPIE_ASR")
+    if not model:
+        sys.exit("请指定 MAGPIE_ASR 模型名称")
+    boundary = os.urandom(16).hex()
+    def part(name):
+        return ('--'+boundary+'\r\nContent-Disposition: form-data; name="'+name+'"').encode()
+    body = (part("model")+b"\r\n\r\n"+model.encode()+b"\r\n"+part("file")
+            +b'; filename="audio.wav"\r\nContent-Type: audio/wav\r\n\r\n'
+            +data+b'\r\n--'+boundary.encode()+b'--\r\n')
+    return body, {"Content-Type": "multipart/form-data; boundary="+boundary}
+
+
+def main():
+    actions = ("models", "embeddings", "chat/completions", "audio/transcriptions")
+    if len(sys.argv) != 2 or sys.argv[1] not in actions:
+        sys.exit("Usage: fleet-magpie models | embeddings | chat/completions | audio/transcriptions (JSON or WAV on stdin)")
+    path = sys.argv[1]
+    port, key = credentials()
+    if not key and path != "models":
+        sys.exit("未配置个人授权，未发送请求")
+    body, headers = payload(path)
+    if key:
+        headers["Authorization"] = "Bearer " + key
+    c = Gateway(HOST, port)
+    try:
+        c.request("GET" if body is None else "POST", "/v1/"+path, body, headers)
+        res = c.getresponse()
+        if not key:
+            sys.exit("HTTPS %s · 未配置个人授权，未验证模型" % res.status)
+        if res.status != 200:
+            sys.exit("Magpie HTTP %s" % res.status)
+        result = json.load(res)
+        if path == "models":
+            result = [m["id"] for m in result["data"]]
+        print(json.dumps(result, ensure_ascii=False))
+    finally:
+        c.close()
+
+
 try:
-    c=Gateway("magpie.hwj123hwj.asia",17443)
-    c.request("GET" if body is None else "POST","/v1/"+path,body,headers)
-    res=c.getresponse()
-    if not key:sys.exit("HTTPS %s · 当前进程未配置项目 MAGPIE_API_KEY，未验证模型"%res.status)
-    if res.status!=200:sys.exit("Magpie HTTP %s"%res.status)
-    result=json.load(res)
-    if path=="models":result=[m["id"] for m in result["data"]]
-    print(json.dumps(result,ensure_ascii=False))
-except (OSError,ValueError,KeyError,TypeError,http.client.HTTPException):
-    sys.exit("请检查私网、证书、项目授权或响应格式")
+    main()
+except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
+    sys.exit("请检查个人授权、私网、证书或响应格式")

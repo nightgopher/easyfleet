@@ -121,9 +121,9 @@ const dispatch = (() => {
       if(local)lines.push('Magpie 本机模型列表 '+i.models+'。')
       if(gateway){
         lines.push('应用联调可在当前设备调用 Mini 的 Magpie，MAGPIE_BASE_URL='+gateway+'（含 /v1），无需另建 Multica 任务。')
-        if(machine.bound)lines.push('该设备可用 ~/.local/bin/fleet-magpie models 验证目录；该工具仅在进程内解析并校验证书。应用直连需单独解决 DNS，不能把工具可达当成应用已连通。')
-        lines.push('仅在任务需要网关联调时，先核对项目配置、实际运行目录和分支，再用项目授权 GET /models，按需选用返回的模型 ID 实测 POST /embeddings（向量）、/chat/completions（文本或 image_url 视觉）、/audio/transcriptions（语音）。仅用合成或获准的数据。',
-          '只用项目后端已有的 MAGPIE_API_KEY（Bearer），不读取其他工具凭据，不展示或写入仓库。缺授权时报告缺项，勿自行开启演示站外部调用。401 需认证，403 查权限，解析失败或超时查网络。目录可见不代表推理成功。')
+        if(machine.bound)lines.push('只用专用 HTTPS 入口，客户端进程内解析并校验证书，应用直连需另验 DNS。')
+        lines.push('个人统一授权已部署。仅在任务需要模型联调时先核对运行目录，使用 ~/.local/bin/fleet-magpie models 查询模型。embeddings、chat/completions 子命令读取非流式 JSON，audio/transcriptions 读取 WAV，以 MAGPIE_ASR 指定模型。',
+          '客户端自动鉴权，不要求项目提供 MAGPIE_API_KEY。禁止读取、展示或复制凭据，不自动开启演示站调用。仅使用合成或获准的数据。目录可见不代表推理成功。')
       }else lines.push('当前设备未发布应用网关地址，请核对该设备的接入配置。')
     }
     if(local&&i.services.includes('Multica'))lines.push('Multica 本机入口 '+i.scheduler+'。')
