@@ -57,6 +57,53 @@ class Checkout(unittest.TestCase):
         self.src.rename(self.projects/'second')
         self.assertEqual(2,len(self.job('find')['matches']))
 
+    def test_review_and_sync(self):
+        import runpy
+        from unittest.mock import patch
+        self.src.rename(self.projects/'test')
+        self.src = self.projects/'test'
+        (self.src/'.gitignore').write_text('notes\n')
+        self.git('add','.gitignore')
+        def commit():
+            self.git('-c','user.name=test','-c','user.email=test@example.org','commit','-qm','update')
+            return self.git('rev-parse','HEAD')
+        base = commit()
+        self.git('switch','-qc','demo')
+        (self.src/'notes').write_text('remote')
+        self.git('add','-f','notes')
+        tip = commit()
+        self.git('switch','-q','main')
+        self.git('worktree','add','-q','../showcase','demo')
+        remote = str(self.home/'remote.git')
+        self.git('clone','-q','--bare','.',remote)
+        self.git('--git-dir='+remote,'update-ref','refs/heads/main',tip)
+        check = subprocess.check_output
+        def local(args, **kwargs):
+            if URL in args:
+                args = [remote if x == URL else x for x in args]
+                kwargs['env']['GIT_ALLOW_PROTOCOL']='file'
+            return check(args, **kwargs)
+        job = dict(parts=['Projects','test'],repo=REPO,head=base,branch='main')
+        with patch.dict(os.environ,self.env), patch('sys.argv',['helper','--once','Projects']), patch('subprocess.check_output',local):
+            run = runpy.run_path(str(SCRIPT))['execute']
+            review = run(dict(job,op='handoff'))['git']['review']
+            self.assertEqual(tip,review['remote'])
+            self.assertEqual('showcase',review['trees'][0]['name'])
+            def sync(next_tip=tip):
+                return run(dict(job,op='fast-forward',next=next_tip))
+            self.assertEqual('changed',sync(base)['git']['review']['status'])
+            extra=self.src/'extra'
+            extra.write_text('local')
+            self.assertEqual('blocked',sync()['git']['review']['status'])
+            extra.unlink()
+            ignored=self.src/'notes'
+            ignored.write_text('keep')
+            self.assertEqual('blocked',sync().get('status'))
+            self.assertEqual('keep',ignored.read_text())
+            ignored.unlink()
+            self.assertEqual('synced',sync()['status'])
+            self.assertEqual(tip,self.git('rev-parse','HEAD'))
+
     def test_boundaries(self):
         (self.projects/'alias').symlink_to(self.src)
         self.assertFalse(self.job('find')['matches'])

@@ -53,14 +53,16 @@ func directoryCommand(ctx context.Context, host, root string) *exec.Cmd {
 }
 
 type repoAction struct {
-	Head string `json:"head,omitempty"`
-	Op   string `json:"op,omitempty"`
-	Repo string `json:"repo,omitempty"`
-	URL  string `json:"url,omitempty"`
+	Next   string `json:"next,omitempty"`
+	Branch string `json:"branch,omitempty"`
+	Head   string `json:"head,omitempty"`
+	Op     string `json:"op,omitempty"`
+	Repo   string `json:"repo,omitempty"`
+	URL    string `json:"url,omitempty"`
 }
 
 func (f folderRequest) timeout() time.Duration {
-	if f.Op == "clone" || f.Op == "import" {
+	if f.Op == "fast-forward" || f.Op == "clone" || f.Op == "import" {
 		return 40 * time.Second
 	}
 	return 12 * time.Second
@@ -93,6 +95,16 @@ func (f folderRequest) valid() bool {
 		case "find":
 			if len(f.Parts) != 1 || f.URL != "" {
 				return false
+			}
+		case "fast-forward", "handoff":
+			if f.Head == "" || f.URL != "" || len(f.Parts) < 2 {
+				return false
+			}
+			if f.Op == "fast-forward" {
+				h, e := hex.DecodeString(f.Next)
+				if e != nil || len(h)*2 != len(f.Head) || f.Branch == "" || len(f.Branch) > 255 {
+					return false
+				}
 			}
 		case "origin":
 			if f.URL != "" {

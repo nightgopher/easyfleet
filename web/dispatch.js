@@ -31,7 +31,7 @@ const dispatch = (() => {
       if(found)return found
       const latest=await call('/agents?workspace_id='+encodeURIComponent(workspace.id))
       const reused=latest.find(a=>privatePreset(a,r)&&sameConfig(a,m,l))
-      const a=reused||await call('/agents',{name:[r.name,m,l].filter(Boolean).join(' · ').slice(0,80),
+      const a=reused||await call('/agents?workspace_id='+encodeURIComponent(workspace.id),{name:[r.name,m,l].filter(Boolean).join(' · ').slice(0,80),
         runtime_id:r.id,model:m,thinking_level:l,permission_mode:'private'})
       if(!a?.id||!privatePreset(a,r)||!sameConfig(a,m,l))throw Error('执行配置不匹配，请刷新后重试')
       agents=agents.filter(old=>old.id!==a.id).concat(a)
@@ -48,7 +48,7 @@ const dispatch = (() => {
     const csrf=name=>document.cookie.split('; ').find(c=>c.startsWith(name+'='))?.slice(name.length+1)
     const response=typeof window!=='undefined'&&window.fleetRequest?await window.fleetRequest(path,data):await fetch('/dispatch'+path,{
       method:data===undefined?'GET':'POST',headers:{'X-Fleet':'1','X-CSRF-Token':csrf('multica_csrf_session')||csrf('multica_csrf')||'','Content-Type':'application/json'},
-      body:JSON.stringify(data),cache:'no-store',signal:AbortSignal.timeout((/\/(upload|image|voice)$/.test(path)?60000:path==='/folders'&&['clone','import'].includes(data?.op)?45000:18000))
+      body:JSON.stringify(data),cache:'no-store',signal:AbortSignal.timeout((/\/(upload|image|voice)$/.test(path)?60000:path==='/folders'&&['clone','import','fast-forward'].includes(data?.op)?45000:18000))
     })
     if(!response.ok){
       const err=new Error(({401:'请登录 Multica，再刷新工作台',403:'当前账号没有操作权限',409:'任务状态已变化，请刷新',413:'附件超过网关大小限制',415:'附件格式不支持',502:'调度服务暂时不可用，请稍后重试'})[response.status]||'调度请求失败（'+response.status+'）')
@@ -1464,7 +1464,7 @@ const dispatch = (() => {
     window.fleetMobile?.closeSheet()
     const root=rootOf(current),origin=current
     const box=$('#prompt'),d=document.createElement('dialog')
-    handoffDialog=d;d.className='sheet transfer';d.setAttribute('aria-label','跨设备交接')
+    handoffDialog=d;d.className='sheet transfer handoffSheet';d.setAttribute('aria-label','跨设备交接')
     document.body.append(d)
     d.onclose=()=>{d.remove();if(handoffDialog===d)handoffDialog=null}
     const candidates=runtimes.filter(live).sort((a,b)=>Number(family(b)===family(selected))-Number(family(a)===family(selected)))
@@ -1475,47 +1475,136 @@ const dispatch = (() => {
     const picked=new Map()
     let edited=false
     d.innerHTML='<div class="sheetTop"><strong>接着这段对话工作</strong><button id="dismiss">取消</button></div>'+
-      '<small>'+esc(projectName(chat(root)))+'　·　当前 '+esc(labelFor(origin))+'</small>'+
+      '<div class="handoffBody"><small>'+esc(projectName(chat(root)))+'　·　当前 '+esc(labelFor(origin))+'</small>'+
       '<div class="scopeTabs"><button id="stay">切换设备或模型</button><button id="temporary">仅本条 · 可多选</button></div>'+
       '<div id="devicesForTurn"></div><div id="repoPrep" role="status"></div><div id="versionCheck" role="status"></div><p id="handoffInfo"></p>'+
-      '<label for="nextTask">下一条消息</label><textarea id="nextTask" maxlength="16000" rows="2" placeholder="告诉接手的设备要做什么"></textarea>'+
-      '<details id="brief"><summary>预览交接摘要 · Markdown</summary><small>从可见对话摘录，可编辑。请检查敏感内容，不同步文件或工具记录。</small><textarea id="note" maxlength="3000" rows="6"></textarea></details>'+
+      '<details id="brief"><summary>预览交接摘要 · Markdown</summary><small>从可见对话摘录。请检查敏感内容，不同步文件或工具记录。</small><textarea id="note" maxlength="3000" rows="6"></textarea></details>'+
       '<label id="includeRow"><input type="checkbox" id="include"> 附上已核对的摘要</label>'+
-      '<p id="handoffError" role="alert"></p><button class="primary" id="transferSend"></button>'
+      '</div><div class="handoffActions"><div id="versionConsent"></div>'+
+      '<label for="nextTask">下一条消息</label><button type="button" id="usePrepared" hidden>编辑默认接手任务</button><textarea id="nextTask" maxlength="16000" rows="2" placeholder="告诉接手的设备要做什么"></textarea>'+
+      '<div id="handoffHint" role="status"></div><p id="handoffError" role="alert"></p><button class="primary" id="transferSend"></button></div>'
     const q=s=>d.querySelector('#'+s)
     const initialDraft=box.value
     q('nextTask').value=initialDraft
     q('dismiss').onclick=()=>d.close()
     let sent=false
     d.addEventListener('close',()=>{if(!sent&&box.isConnected&&!busy&&box.value===initialDraft){box.value=q('nextTask').value;box.oninput();box.focus()}})
-    d.oncancel=e=>{if(busy)e.preventDefault()}
-    let checkSeq=0,checked='',versionBlocked=false,needsAck=false
+    d.oncancel=e=>{if(busy||synchronizing)e.preventDefault()}
+    let checkSeq=0,checked='',versionBlocked=false,needsAck=false,synchronizing=false,prepared=''
     async function readVersions(){
+      // A reconnect can briefly leave the directory worker between polls. Only retry reads.
+      async function read(fn){
+        try{return await fn()}catch(e){
+          if(![502,503,504].includes(e.status)||!d.open)throw e
+          await pause(500)
+          if(!d.open)throw e
+          return fn()
+        }
+      }
       const targets=[...picked.values()].map(x=>localDir(x.r))
       const source=localDir(selected)
       if(!dirs().length||targets.every(dir=>dir&&dir===source))return []
       if(!source||targets.some(dir=>!dir))throw Error('缺少当前设备或目标设备的项目目录')
       const refs=[...new Set([source,...targets])]
       if(refs.some(v=>v.execution_mode==='worktree'))throw Error('无法核对独立工作树，请在目标设备新开对话')
-      return Promise.all(refs.map(inspectDir))
+      return Promise.all(refs.map(async dir=>{
+        const copy=await read(()=>inspectDir(dir)),g=copy.git
+        if(g.handoff&&g.repo){
+          const data=await read(()=>call('/folders',{op:'handoff',daemon:copy.daemon_id,parts:copy.parts,repo:g.repo,head:g.head}))
+          if(!data.git?.review||data.path!==copy.local_path||data.git.head!==g.head||data.git.repo!==g.repo)
+            throw Error('工作区变化，请重新核对')
+          copy.git=data.git
+        }
+        return copy
+      }))
+    }
+    function treeHint(g,target){
+      const tip=target.review.remote
+      const trees=g.review?.trees||[]
+      const recent=timeline.slice(-12).filter(m=>m.role==='assistant').map(m=>m.content).join('\n')
+      const candidates=trees.filter(t=>t.head&&t.head!==g.head&&(recent.includes(t.head.slice(0,7))||recent.includes('/'+t.name+'/')))
+      const matches=candidates.length?candidates:trees.filter(t=>tip&&t.head===tip&&t.head!==g.head)
+      if(!matches.length)return ''
+      const aligned=matches.length===1&&matches[0].dirty===false&&matches[0].head===target.head&&target.head===tip&&target.dirty===false
+      const note=aligned?'该工作树干净，目标已是同一提交。'+(g.dirty?'未提交改动在原目录，不会随交接带走。':''):'仅核对提交，不迁移本地改动。'
+      return '<p>发现'+(candidates.length?'与近期对话匹配':'与远程版本一致')+'的工作树 '+matches.map(t=>esc(t.name)+' · '+esc(t.head.slice(0,9))).join('、')+'。'+note+'</p>'
+    }
+    function reviewLine(c){
+      const g=c.git,v=g.review
+      return copyLine(c)+(v?(v.trees||[]).map(t=>'<small>关联工作树 · '+esc(t.name)+' · '+esc(t.branch||'分离 HEAD')+' · '+esc(t.head.slice(0,9))+' · '+(t.dirty===false?'干净':t.dirty?'有改动':'状态未知')+'</small><br>').join(''):'')
     }
     async function checkVersions(){
       const seq=++checkSeq,el=q('versionCheck')
-      checked='';needsAck=false;versionBlocked=true
-      el.textContent=dirs().length&&picked.size?'正在核对版本…':''
+      checked='';needsAck=false;versionBlocked=true;prepared=''
+      q('versionConsent').replaceChildren()
+      q('handoffError').textContent=''
+      el.textContent=dirs().length&&picked.size?'正在核对版本和目标环境…':''
       update()
       try{
         const copies=await readVersions()
         if(seq!==checkSeq||!d.isConnected)return
-        const warning=compareCopies(copies)
+        let warning=compareCopies(copies)
+        const source=copies[0]?.git,targets=copies.slice(1)
+        const lines=[],blocks=[]
+        for(const [index,c] of targets.entries()){
+          const g=c.git,v=g.review
+          if(!v)continue
+          const r=[...picked.values()].find(x=>x.r.daemon_id===c.daemon_id)?.r
+          const name=r?host(r):'目标设备'
+          const mismatch=v.remote&&v.remote!==g.head
+          const env=v.tools.length?v.tools.join('、'):'目录'
+          if(!v.writable||v.missing.length)blocks.push(name+(!v.writable?' 目录不可写':' 缺少 '+v.missing.join('、')))
+          lines.push('<div class="preflight">'+esc(name)+' · '+esc(g.branch||'分离 HEAD')+' · '+esc(g.head.slice(0,9))+
+            '<br>'+(!v.remote?'远程版本未核实':mismatch?'远程 '+esc(v.remote.slice(0,9)):'与远程一致')+
+            (v.writable&&!v.missing.length?' · '+esc(env)+' 可用':'')+
+            (mismatch&&g.dirty===false&&v.writable?'<button type="button" data-sync="'+index+'">安全同步到 '+esc(v.remote.slice(0,9))+'</button>':'')+'</div>')
+          if(mismatch||!v.remote)warning=[warning,mismatch?'目标与远程版本不同':'目标远程版本未核实'].filter(Boolean).join(' · ')
+        }
+        if(targets.length===1&&targets[0].git.review){
+          const g=targets[0].git
+          prepared='请从当前项目 '+g.branch+'（'+g.head.slice(0,9)+'）接手。先只读检查项目说明、版本和运行环境，列出下一步，暂不修改文件。'
+          lines.push(treeHint(source,g))
+        }
         checked=JSON.stringify(copies)
         needsAck=!!warning
-        el.innerHTML=copies.map(copyLine).join('')+(warning?'<p>'+esc(warning)+'。文件不会自动同步。</p><label><input type="checkbox" id="acceptVersion"> 仍使用目标设备现有文件</label>':'')
-        if(needsAck)q('acceptVersion').onchange=update
-        versionBlocked=false
+        el.innerHTML=lines.join('')+(copies.length?'<details><summary>查看设备目录和版本 · '+(warning?'需要确认':'版本一致')+'</summary>'+copies.map(reviewLine).join('')+'</details>':'')
+        for(const btn of el.querySelectorAll('[data-sync]'))btn.onclick=async()=>{
+          if(synchronizing||busy||seq!==checkSeq)return
+          const c=targets[Number(btn.dataset.sync)],g=c.git
+          synchronizing=true
+          q('devicesForTurn').inert=q('stay').disabled=q('temporary').disabled=q('dismiss').disabled=true
+          el.inert=true
+          update()
+          let message=''
+          try{
+            const res=await call('/folders',{daemon:c.daemon_id,parts:c.parts,op:'fast-forward',head:g.head,branch:g.branch,repo:g.repo,next:g.review.remote})
+            message=res.status==='synced'?'已快进，已重新检查目标版本':'无法安全快进，请核对本地改动、分支和远程版本'
+          }catch{message='未确认同步结果，已重新查询目标设备'}
+          finally{
+            synchronizing=false
+            q('devicesForTurn').inert=q('stay').disabled=q('temporary').disabled=q('dismiss').disabled=el.inert=false
+          }
+          await checkVersions()
+          if(seq+1===checkSeq)q('handoffError').textContent=[message,q('handoffError').textContent].filter(Boolean).join(' · ')
+        }
+        if(needsAck){
+          const sourceOnly=source.dirty===true&&targets.every(c=>c.git.dirty===false)&&warning==='存在未提交改动或状态未知'
+          const changed=copies.filter(c=>c.git.dirty===true).map(c=>c===copies[0]?host(selected):deviceName(c.daemon_id))
+          const reason=sourceOnly?host(selected)+' 有未提交改动':changed.length&&copies.every(c=>typeof c.git.dirty==='boolean')?
+            warning.replace('存在未提交改动或状态未知',changed.join('、')+' 有未提交改动'):warning
+          q('versionConsent').innerHTML='<div>'+esc(reason)+'，文件不会自动同步。</div><label><input type="checkbox" id="acceptVersion"> 仍使用目标设备现有文件</label>'
+          q('acceptVersion').onchange=update
+        }
+        versionBlocked=blocks.length>0
+        if(blocks.length)q('handoffError').textContent=blocks.join(' · ')
       }catch(e){
         if(seq!==checkSeq)return
         el.textContent=e.status?'无法读取项目目录，请检查设备连接':e.message
+      }
+      if(!synchronizing&&dirs().length&&picked.size){
+        const retry=document.createElement('button')
+        retry.type='button';retry.textContent='重新核对';retry.onclick=checkVersions
+        el.append(retry)
       }
       update()
     }
@@ -1563,15 +1652,26 @@ const dispatch = (() => {
       const invalid=items.map(issue).find(Boolean)||(members(root).length+dest.filter(k=>!k).length>12?'本对话已达执行配置上限，请新建对话':'')
       const restricted=[...items.map(x=>x.r),...members(root).map(k=>target(bound(chat(k))))].some(r=>!r||policy?.hosts?.[r.daemon_id]?.bound!==false)
       const allow=items.length===1&&!restricted
-      q('brief').hidden=q('includeRow').hidden=!allow
-      if(!edited)q('note').value=allow?summaryFor(dest[0]):''
+      q('brief').hidden=items.length!==1
+      q('includeRow').hidden=!allow
+      q('brief').querySelector('summary').textContent=restricted?'交接摘要 · 仅供本机查看':'预览并确认交接摘要'
+      q('note').readOnly=restricted
+      if(!edited)q('note').value=items.length===1?summaryFor(dest[0]):''
       if(!allow)q('include').checked=false
-      if(!allow)q('brief').open=false
+      if(items.length!==1)q('brief').open=false
       q('handoffInfo').textContent=invalid||(once?'本轮结束后仍由 '+labelFor(origin)+' 接收下一条。':'发送后使用所选配置，可随时切回。')+
         (restricted?' 含受限或未分类设备，仅发送本条消息。':items.length>1?' 并行发送同一条消息，不带历史。':'')+
         (dest.some(k=>!k)?' 新配置没有原对话记忆。':'')+(items.some(x=>!x.models.length)?' 未获取模型列表，使用已有配置或工具默认值。':'')
-      q('transferSend').textContent=items.length?(once?'仅本条发给 ':'交接给 ')+items.map(x=>host(x.r)).join('、'):'请选择设备'
-      q('transferSend').disabled=versionBlocked||(needsAck&&!q('acceptVersion')?.checked)||!items.length||!q('nextTask').value.trim()||!!invalid||(!once&&dest[0]===origin)
+      const auto=prepared&&!once&&!q('nextTask').value.trim()
+      q('nextTask').placeholder=auto?prepared:'告诉接手的设备要做什么'
+      q('transferSend').textContent=items.length?(once?'仅本条发给 ':auto?'只读交接到 ':'交接给 ')+items.map(x=>host(x.r)).join('、'):'请选择设备'
+      q('usePrepared').hidden=!prepared||once||!!q('nextTask').value.trim()
+      const reason=synchronizing?'正在安全同步…':!items.length?'请选择目标设备':versionBlocked?q('handoffError').textContent||q('versionCheck').textContent||'正在核对版本…':
+        invalid||(!once&&dest[0]===origin?'请选择其他设备、工具或模型':
+          needsAck&&!q('acceptVersion')?.checked?'请确认是否使用目标设备上的文件':
+          !auto&&!q('nextTask').value.trim()?'请填写接手后要做的事':'')
+      q('handoffHint').textContent=reason||(restricted?'受限设备仅发送本条消息，不附带历史摘要。':!q('include').checked&&dest.some(k=>!k)?'新会话仅发送本条消息，未附带历史摘要。':'')
+      q('transferSend').disabled=!!reason||busy
     }
     function draw(){
       q('stay').setAttribute('aria-pressed',String(!once));q('temporary').setAttribute('aria-pressed',String(once))
@@ -1621,12 +1721,16 @@ const dispatch = (() => {
       edited=false;q('include').checked=false;draw()
     }
     q('note').oninput=()=>{edited=true;q('include').checked=false}
-    q('include').onchange=()=>{if(q('include').checked)q('brief').open=true}
+    q('include').onchange=()=>{if(q('include').checked)q('brief').open=true;update()}
+    q('usePrepared').onclick=()=>{q('nextTask').value=prepared;update()}
     q('nextTask').oninput=update
     q('transferSend').onclick=async()=>{
-      if(busy||origin!==current||pending?.task_id||readError||readingSession)return
-      const items=[...picked.values()],text=q('nextTask').value.trim()
-      const note=q('include').checked&&!q('brief').hidden?q('note').value.trim():''
+      if(busy||origin!==current||pending?.task_id||readError||readingSession){
+        q('handoffError').textContent=pending?.task_id?'当前任务仍在运行，请等待完成':'会话状态已变化，请关闭后重新交接'
+        return
+      }
+      const items=[...picked.values()],text=q('nextTask').value.trim()||(!once?prepared:'')
+      const note=q('include').checked&&!q('brief').hidden&&!q('includeRow').hidden?q('note').value.trim():''
       const content=text+(note?'\n\n---\n## 交接背景（仅供参考，以当前任务为准）\n'+note:'')
       const error=q('handoffError')
       if(!text||!items.length||content.length>16000){error.textContent='请检查消息与摘要长度';return}

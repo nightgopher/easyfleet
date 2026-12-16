@@ -64,7 +64,7 @@ def inspect_checkout(fd, path):
         head = git("rev-parse", "--verify", "HEAD")
         branch = git("symbolic-ref", "--short", "-q", "HEAD", optional=True)
         origin = fingerprint(git("config", "--local", "--no-includes", "--get", "remote.origin.url", optional=True))
-        info = dict(kind="git", head=head, branch=branch, repo=origin)
+        info = dict(kind="git", head=head, branch=branch, repo=origin, handoff=True)
         if git("config", "--name-only", "--get-regexp", "^filter[.]", optional=True):
             return info
         info["dirty"] = bool(git("status", "--porcelain=v1", "--untracked-files=normal", "--ignore-submodules=dirty"))
@@ -422,6 +422,107 @@ def product_settings(request):
     return dict(settings=settings, docs=result)
 
 
+def review_checkout(parts, job):
+    info = listing(parts, True)
+    path, state = info["path"], info["git"]
+    if not state.get("repo") or state["repo"] != job.get("repo") or state.get("head") != job.get("head"):
+        raise ValueError()
+    env = dict(os.environ, GIT_OPTIONAL_LOCKS="0", GIT_TERMINAL_PROMPT="0", GIT_ALLOW_PROTOCOL="https",
+               GIT_NO_LAZY_FETCH="1", GIT_LFS_SKIP_SMUDGE="1", GIT_ASKPASS="/usr/bin/false")
+    def git(*args, timeout=4):
+        return subprocess.check_output(["/usr/bin/git", "-c", "core.hooksPath=/dev/null",
+            "-c", "core.fsmonitor=false", "-c", "http.followRedirects=false",
+            "-c", "submodule.recurse=false", *args], cwd=path, env=env,
+            timeout=timeout, stdin=subprocess.DEVNULL, stderr=subprocess.DEVNULL).decode().strip()
+
+    branch = state.get("branch")
+    review = dict(trees=[], tools=[], remote="", status="offline")
+    state["review"] = review
+    # Only report registered sibling worktrees inside the same authorized parent.
+    for block in git("worktree", "list", "--porcelain", "-z").split("\0\0"):
+        fields = dict(line.partition(" ")[::2] for line in block.split("\0"))
+        other = fields.get("worktree", "")
+        name = os.path.basename(other)
+        if len(parts)<2 or not name or name.startswith(".") or other == path or os.path.dirname(other) != os.path.dirname(path):
+            continue
+        marker = os.path.join(other, ".git")
+        if os.path.realpath(other) != other or os.path.islink(marker) or not os.path.isfile(marker):
+            continue
+        with open(marker, encoding="utf8") as f:
+            pointer = f.readline(4096).strip()
+        base = os.path.join(path, ".git", "worktrees")
+        if not pointer.startswith("gitdir: ") or os.path.dirname(os.path.realpath(pointer[8:])) != base:
+            continue
+        tree = dict(name=name, head=fields.get("HEAD",""), branch=fields.get("branch","").replace("refs/heads/",""))
+        # Check the provider's backlink as well, without changing the selected checkout.
+        admin = os.path.realpath(pointer[8:])
+        try:
+            with open(os.path.join(admin, "gitdir"), encoding="utf8") as backlink:
+                if backlink.readline(4096).strip() != marker:
+                    continue
+            if "dirty" in state:
+                args = ["--git-dir="+admin, "--work-tree="+other]
+                if git(*args, "rev-parse", "HEAD") == tree["head"]:
+                    tree["dirty"] = bool(git(*args, "status", "--porcelain=v1", "--untracked-files=normal",
+                                             "--ignore-submodules=none", timeout=2))
+        except (OSError, ValueError, subprocess.SubprocessError):
+            pass
+        review["trees"].append(tree)
+        if len(review["trees"]) >= 12:
+            break
+    import shutil
+    search = os.pathsep.join([os.environ.get("PATH",""), "/opt/homebrew/bin", "/usr/local/bin", os.path.expanduser("~/.local/bin")])
+    for manifest, tool in [("package.json","node"), ("go.mod","go"), ("knowledge/go.mod","go"),
+                           ("pyproject.toml","python3"), ("Cargo.toml","cargo")]:
+        if os.path.isfile(os.path.join(path,manifest)) and tool not in review["tools"]:
+            review["tools"].append(tool)
+    review["missing"] = [t for t in review["tools"] if not shutil.which(t, path=search)]
+    review["writable"] = os.access(path, os.W_OK)
+    sync = job.get("op") == "fast-forward"
+    if not branch or (sync and (branch != job.get("branch") or state.get("dirty") is not False)):
+        review["status"]="blocked"
+        return info
+    ref = "refs/heads/"+branch
+    url = git("config","--local","--no-includes","--get","remote.origin.url")
+    if not url.startswith("https://") or not clone_url(url) or git("remote","get-url","origin") != url:
+        review["status"]="unsupported"
+        return info
+    try:
+        line = git("ls-remote","--exit-code","--refs",url,ref,timeout=7)
+        tip, actual = line.split()
+        if actual != ref or not re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?",tip):
+            raise ValueError()
+        review["remote"]=tip
+        if tip == state["head"]:
+            review["status"]="current"
+            return info
+        review["status"]="different"
+        if not sync:
+            return info
+        if tip != job.get("next"):
+            review["status"]="changed"
+            return info
+        git("fetch","--quiet","--no-tags","--no-recurse-submodules","--no-write-fetch-head",url,ref+":refs/remotes/origin/"+branch,timeout=21)
+        if git("rev-parse","refs/remotes/origin/"+branch) != tip:
+            raise ValueError()
+        git("merge-base","--is-ancestor",state["head"],tip)
+        if listing(parts,True)["git"] != {k:v for k,v in state.items() if k!="review"}:
+            raise ValueError()
+        if any(os.path.exists(os.path.join(path,".git",n)) for n in
+               ("MERGE_HEAD","rebase-apply","rebase-merge","CHERRY_PICK_HEAD","REVERT_HEAD","BISECT_START","sequencer","index.lock")):
+            raise ValueError()
+        if git("status","--porcelain=v1","--untracked-files=normal","--ignore-submodules=none"):
+            raise ValueError()
+        git("merge","--ff-only","--no-overwrite-ignore","--no-autostash","--no-edit",tip,timeout=7)
+        result=listing(parts,True)
+        result["status"]="synced" if result["git"].get("head")==tip and result["git"].get("dirty") is False else "changed"
+        return result
+    except (ValueError, OSError, subprocess.SubprocessError):
+        if sync:
+            info["status"]="blocked"
+        return info
+
+
 def execute(job):
     if job.get("product") and BASE != "--once":
         try:
@@ -437,6 +538,8 @@ def execute(job):
     repo = job.get("repo", "")
     if not re.fullmatch("[0-9a-f]{64}", repo):
         raise ValueError()
+    if op in ("handoff","fast-forward"):
+        return review_checkout(parts,job)
     if op == "find" and len(parts) == 1:
         result = find_repos(parts, repo)
         if staged_bundle(repo, job.get("head", "")):

@@ -24,11 +24,13 @@ var apiOrigin = flag.String("api-origin", "", "Multica HTTPS origin")
 var directoryDaemon = flag.String("directory-daemon", "", "one daemon bound to the gateway's single-device directory endpoint")
 
 type checkout struct {
-	Kind   string `json:"kind"`
-	Repo   string `json:"repo,omitempty"`
-	Head   string `json:"head,omitempty"`
-	Branch string `json:"branch,omitempty"`
-	Dirty  *bool  `json:"dirty,omitempty"`
+	Handoff bool            `json:"handoff,omitempty"`
+	Review  json.RawMessage `json:"review,omitempty"`
+	Kind    string          `json:"kind"`
+	Repo    string          `json:"repo,omitempty"`
+	Head    string          `json:"head,omitempty"`
+	Branch  string          `json:"branch,omitempty"`
+	Dirty   *bool           `json:"dirty,omitempty"`
 }
 type repoResult struct {
 	Staged  bool       `json:"staged,omitempty"`
@@ -214,7 +216,7 @@ func (b *broker) worker(w http.ResponseWriter, r *http.Request) {
 						}
 					}
 				}
-				if j.Inspect || j.Op == "clone" || j.Op == "import" {
+				if j.Inspect || j.Op == "handoff" || j.Op == "fast-forward" || j.Op == "clone" || j.Op == "import" {
 					data.Git = v.Git
 				}
 				for _, n := range v.Names {
@@ -314,6 +316,10 @@ func production(mc http.Handler) http.Handler {
 				}
 				if post && sub == "/product" {
 					pool.product(w, r, mc)
+					return
+				}
+				if post && sub == "/agents" && r.URL.Query().Has("workspace_id") {
+					preset(w, r, mc)
 					return
 				}
 				if post && sub == "/folders" {

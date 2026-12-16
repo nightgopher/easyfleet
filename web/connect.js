@@ -29,7 +29,7 @@ if(window.fleetApiOrigin){
       const timer=setTimeout(()=>{
         waiters.delete(id)
         reject(Error('等待调度响应超时，请核对会话状态'))
-      },(/\/(upload|image|voice)$/.test(path)?66000:path==='/folders'&&['clone','import'].includes(data?.op)?48000:20000))
+      },(/\/(upload|image|voice)$/.test(path)?66000:path==='/folders'&&['clone','import','fast-forward'].includes(data?.op)?48000:20000))
       waiters.set(id,msg=>{
         clearTimeout(timer);waiters.delete(id)
         resolve({ok:msg.status>=200&&msg.status<300,status:msg.status,json:async()=>msg.payload})

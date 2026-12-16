@@ -12,7 +12,7 @@ const path=require('node:path')
  const rs=['Mini','Mac','Alice'].map((name,i)=>({id:String(i),daemon_id:name,workspace_id:'w',owner_id:'u',status:'online',name:'Codex ('+name+')',provider:'codex'}))
  const agents=rs.map(r=>({id:'ag'+r.id,model:'example',workspace_id:'w',runtime_id:r.id,permission_mode:'private',owner_id:'u'}))
  const chats=[{id:'a',agent_id:'ag0',workspace_id:'w',creator_id:'u',title:'跨设备验收',status:'active',project_id:'pr'}]
- let restricted=false,fail=false,dirty=false,wrong=false,revision='1234567890',extra=false
+ let review=false,restricted=false,fail=false,dirty=false,wrong=false,revision='1234567890',extra=false
  p.on('pageerror',e=>errors.push(String(e)))
  await p.route('**/*',async route=>{
   const req=route.request(),url=new URL(req.url()),x=url.pathname
@@ -22,7 +22,12 @@ const path=require('node:path')
   let value=({'/api/status':{Devices:[]},'/api/jobs':[], '/dispatch/me':{id:'u'},'/dispatch/workspaces':[{slug:'easyfleet',id:'w'}],'/dispatch/runtimes':rs,'/dispatch/agents':agents,'/dispatch/chat/sessions':chats,'/dispatch/projects':{projects:[{title:'测试工程',visibility:'private',workspace_id:'w',id:'pr'}]},'/dispatch/projects/pr/resources':{resources:rs.slice(0,restricted?(extra?2:1):3).map(r=>({resource_type:'local_directory',resource_ref:{daemon_id:r.daemon_id,local_path:'/home/'+r.daemon_id+'/Projects/test'}}))},'/dispatch/routing':{infrastructure:{daemon:'Mini',gateway:'https://magpie.hwj123hwj.asia/v1',boundGateway:'https://magpie.hwj123hwj.asia:17443/v1',name:'Mini',services:['Magpie','Multica'],models:'http://127.0.0.1:13425/v1/models',scheduler:'http://127.0.0.1:17880'},hosts:{Mini:{os:'linux',bound:false},Mac:{os:'mac',bound:false},Alice:{os:'mac',bound:true}},terms:[]},'/dispatch/threads':links})[x]||{}
   if(x==='/dispatch/folders'){
    const mac=body.daemon==='Mac'
-   value=body.parts.length?{path:'/home/'+body.daemon+'/'+body.parts.join('/'),parts:body.parts,names:[],git:{kind:'git',head:mac?revision:'1234567890',repo:wrong&&mac?'other':'test',branch:'main',dirty:mac&&dirty}}:{names:['Projects'],parts:[],root:'可访问的位置',virtual:true}
+   value=body.parts.length?{path:'/home/'+body.daemon+'/'+body.parts.join('/'),parts:body.parts,names:[],git:{kind:'git',head:mac?revision:'1234567890',repo:wrong&&mac?'other':'test',branch:'main',dirty:dirty==='source'?!mac:mac&&dirty}}:{names:['Projects'],parts:[],root:'可访问的位置',virtual:true}
+   if(review&&value.git){
+    value.git.handoff=true
+    if(body.op==='handoff')value.git.review={trees:[{name:'showcase',head:'1234567890'}],tools:['node'],missing:[],writable:true,remote:'1234567890'}
+    if(body.op==='fast-forward'){assert.equal(body.next,'1234567890');revision=body.next;value.status='synced'}
+   }
   }
   if(x.endsWith('/pr/resources')&&body){
    assert.deepEqual(body.resource_ref,{daemon_id:'Mac',local_path:'/home/Mac/Projects/test',execution_mode:'in_place'})
@@ -189,6 +194,41 @@ const path=require('node:path')
  await p.waitForSelector('#recommendation b')
  assert.match(await p.innerText('#recommendation'),/推荐 Mini.*Quiet/)
  assert.equal(sent.length,before+1)
+ review=true;revision='2234567890';dirty=false
+ await p.goto('http://preview.test/#agent/a');await wait(8)
+ await p.fill('#prompt','')
+ await click('#changeTarget');await click('[data-pick="1"]')
+ assert(await p.isDisabled('#transferSend'))
+ await click('[data-sync]')
+ await p.waitForFunction(()=>document.querySelector('#versionCheck')?.innerText.includes('与远程一致')&&!document.querySelector('#transferSend').disabled)
+ assert.match(await p.innerText('#transferSend'),/只读交接到/)
+ assert.match(await p.innerText('#versionCheck'),/与远程一致.*node/)
+ assert.equal(await p.isDisabled('#transferSend'),false)
+ await click('#dismiss')
+ review=false;revision='1234567890';dirty='source'
+ await p.setViewportSize({width:1320,height:815})
+ await p.goto('http://preview.test/#agent/a');await wait(8)
+ await p.fill('#prompt','')
+ await click('#changeTarget');await click('[data-pick="1"]')
+ await p.waitForSelector('#acceptVersion')
+ assert.match(await p.innerText('#versionConsent'),/Mini 有未提交改动/)
+ for(const [width,height] of [[1320,815],[375,690]]){
+   await p.setViewportSize({width,height})
+   for(const sel of ['#acceptVersion','#nextTask','#transferSend']){
+     assert(await p.locator(sel).evaluate(el=>{
+       const r=el.getBoundingClientRect()
+       return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===el
+     }),sel)
+   }
+ }
+ await p.check('#acceptVersion')
+ assert(await p.isDisabled('#transferSend'))
+ assert.match(await p.innerText('#handoffHint'),/填写/)
+ await p.fill('#nextTask','继续在 Mac 检查');await click('#transferSend')
+ await p.waitForSelector('#transferSend',{state:'detached'})
+ assert.equal(sent.length,before+2)
+ assert.match(sent.at(-1).content,/继续在 Mac 检查/)
+ assert.equal(links.a.default,sent.at(-1).k)
  assert.deepEqual(errors,[])
  console.log('PASS: project tree, temporary workspace, rail, switch model and effort, return, private reuse, independent history')
  console.log('PASS: handoff, filter, restore, parallel delegation, resume, failure fallback, project lock, mobile draft')

@@ -293,3 +293,24 @@ dialog.quietDialog{width:min(570px,94vw);max-height:88dvh;margin:auto;padding:22
 #expertChat>p{margin-bottom:18px}
 .expertMeetName{margin-bottom:10px}
 @media(max-width:680px){#expertGrid{grid-template-columns:1fr}#expertComposer select{max-width:100%}}
+
+/* Keep the decision, draft and submit action visible together. */
+.transfer.handoffSheet[open]{display:flex;flex-direction:column;width:min(552px,96vw);overflow:hidden;max-height:92dvh;padding-block:0}
+.handoffSheet .sheetTop{flex:none;position:static}
+.handoffBody{overflow:auto;min-height:0;overscroll-behavior:contain;padding:3px 4px 12px}
+.handoffActions{flex:none;border-top:1px solid var(--line);padding:10px 4px max(14px,env(safe-area-inset-bottom));overflow-wrap:anywhere}
+.handoffActions textarea{width:100%;min-height:48px;max-height:14dvh;resize:vertical}
+.handoffActions #transferSend{margin-top:6px}
+.handoffActions #handoffError{margin:4px 0}
+#versionConsent:not(:empty){padding:8px 10px;margin-bottom:8px;border-radius:10px;background:var(--wash);font-size:13px;color:var(--warn)}
+#versionConsent label{display:flex;align-items:center;gap:6px;color:var(--ink);min-height:30px}
+#versionConsent input{width:16px;height:16px;flex:none}
+#handoffHint{font-size:13px;color:var(--sub)}
+@media(max-height:550px){
+ .transfer.handoffSheet[open]{overflow:auto}
+ .handoffBody{flex:none;overflow:visible}
+}
+.preflight{margin-top:10px;padding:10px 12px;border-radius:10px;background:var(--wash);font-size:13px;overflow-wrap:anywhere}
+.preflight button,#usePrepared{color:var(--accent);font-weight:600;font-size:13px;padding:4px 8px}
+.preflight button{display:block;border:1px solid var(--accent);margin-top:6px}
+#usePrepared{margin-left:6px}
