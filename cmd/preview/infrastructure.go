@@ -10,11 +10,13 @@ import (
 
 // Only the published subset of Quiet is installed, outside web/.
 type infrastructure struct {
-	Daemon    string   `json:"daemon"`
-	Name      string   `json:"name"`
-	Services  []string `json:"services"`
-	Models    string   `json:"models"`
-	Scheduler string   `json:"scheduler"`
+	Gateway      string   `json:"gateway,omitempty"`
+	BoundGateway string   `json:"boundGateway,omitempty"`
+	Daemon       string   `json:"daemon"`
+	Name         string   `json:"name"`
+	Services     []string `json:"services"`
+	Models       string   `json:"models"`
+	Scheduler    string   `json:"scheduler"`
 }
 
 var hostAlias = regexp.MustCompile("^[a-zA-Z][a-zA-Z0-9_-]{0,31}$")
@@ -51,6 +53,13 @@ func readInfrastructure(file string, hosts map[string]routeHost) *infrastructure
 	}
 	if !localEndpoint(i.Models, "/v1/models") || !localEndpoint(i.Scheduler, "") {
 		return nil
+	}
+	// Never let free-form inventory text select where agents send credentials.
+	if i.Gateway != "https://magpie.hwj123hwj.asia/v1" {
+		i.Gateway = ""
+	}
+	if i.BoundGateway != "https://magpie.hwj123hwj.asia:17443/v1" {
+		i.BoundGateway = ""
 	}
 	return &i
 }

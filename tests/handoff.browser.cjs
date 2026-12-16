@@ -19,7 +19,7 @@ const path=require('node:path')
   if(url.hostname!=='preview.test')return route.abort()
   if(!x.startsWith('/dispatch/')&&!x.startsWith('/api/'))return route.fulfill({path:path.join(__dirname,'../web',x==='/'?'index.html':x)})
   const body=req.postDataJSON()
-  let value=({'/api/status':{Devices:[]},'/api/jobs':[], '/dispatch/me':{id:'u'},'/dispatch/workspaces':[{slug:'easyfleet',id:'w'}],'/dispatch/runtimes':rs,'/dispatch/agents':agents,'/dispatch/chat/sessions':chats,'/dispatch/projects':{projects:[{title:'测试工程',visibility:'private',workspace_id:'w',id:'pr'}]},'/dispatch/projects/pr/resources':{resources:rs.slice(0,restricted?(extra?2:1):3).map(r=>({resource_type:'local_directory',resource_ref:{daemon_id:r.daemon_id,local_path:'/home/'+r.daemon_id+'/Projects/test'}}))},'/dispatch/routing':{infrastructure:{daemon:'Mini',name:'Mini',services:['Magpie','Multica'],models:'http://127.0.0.1:13425/v1/models',scheduler:'http://127.0.0.1:17880'},hosts:{Mini:{os:'linux',bound:false},Mac:{os:'mac',bound:false},Alice:{os:'mac',bound:true}},terms:[]},'/dispatch/threads':links})[x]||{}
+  let value=({'/api/status':{Devices:[]},'/api/jobs':[], '/dispatch/me':{id:'u'},'/dispatch/workspaces':[{slug:'easyfleet',id:'w'}],'/dispatch/runtimes':rs,'/dispatch/agents':agents,'/dispatch/chat/sessions':chats,'/dispatch/projects':{projects:[{title:'测试工程',visibility:'private',workspace_id:'w',id:'pr'}]},'/dispatch/projects/pr/resources':{resources:rs.slice(0,restricted?(extra?2:1):3).map(r=>({resource_type:'local_directory',resource_ref:{daemon_id:r.daemon_id,local_path:'/home/'+r.daemon_id+'/Projects/test'}}))},'/dispatch/routing':{infrastructure:{daemon:'Mini',gateway:'https://magpie.hwj123hwj.asia/v1',boundGateway:'https://magpie.hwj123hwj.asia:17443/v1',name:'Mini',services:['Magpie','Multica'],models:'http://127.0.0.1:13425/v1/models',scheduler:'http://127.0.0.1:17880'},hosts:{Mini:{os:'linux',bound:false},Mac:{os:'mac',bound:false},Alice:{os:'mac',bound:true}},terms:[]},'/dispatch/threads':links})[x]||{}
   if(x==='/dispatch/folders'){
    const mac=body.daemon==='Mac'
    value=body.parts.length?{path:'/home/'+body.daemon+'/'+body.parts.join('/'),parts:body.parts,names:[],git:{kind:'git',head:mac?revision:'1234567890',repo:wrong&&mac?'other':'test',branch:'main',dirty:mac&&dirty}}:{names:['Projects'],parts:[],root:'可访问的位置',virtual:true}
@@ -61,6 +61,8 @@ const path=require('node:path')
  await click('#transferSend');await wait(3)
  assert.match(sent[0].content,/当前执行设备 Mac.*测试工程/)
  assert.doesNotMatch(sent[0].content,/127\.0\.0/)
+ assert.ok(sent[0].content.includes('https://magpie.hwj123hwj.asia/v1'))
+ assert.doesNotMatch(sent[0].content,/17443/)
  assert.equal(sent[0].k,'ag1');assert.match(sent[0].content,/交接背景/)
  await p.reload();await wait(3);assert.equal(await p.inputValue('#machine'),'Mac')
  assert.equal(await p.locator('#recent .thread').count(),1)
@@ -70,6 +72,9 @@ const path=require('node:path')
  assert.match(sent.find(t=>t.k==='a').content,/127\.0\.0\.1:13425/)
  assert.match(sent.find(t=>t.k==='ag2').content,/当前执行设备 Alice[\s\S]*Magpie.*部署在 Mini/)
  assert.doesNotMatch(sent.find(t=>t.k==='ag2').content,/127\.0\.0/)
+ const alicePayload=sent.find(t=>t.k==='ag2').content
+ assert.ok(alicePayload.includes('https://magpie.hwj123hwj.asia:17443/v1'))
+ assert.match(alicePayload,/fleet-magpie models[\s\S]*embeddings[\s\S]*MAGPIE_API_KEY/)
  assert.deepEqual(sent.slice(1).map(x=>x.k).sort(),['a','ag2']);assert.equal(await p.inputValue('#machine'),'Mac')
  await click('#changeTarget');await click('[data-pick="0"]');await p.fill('#nextTask','回到原会话');await click('#transferSend');await wait(6)
  assert.equal(chats.length,3);assert.equal(sent[3].k,'a')

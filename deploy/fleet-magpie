@@ -1,0 +1,36 @@
+#!/usr/bin/python3 -I
+"""Alice project API client. Preserve TLS identity without editing system DNS."""
+import os, sys, http.client, socket, ssl, json
+class Gateway(http.client.HTTPSConnection):
+    def connect(self):
+        raw=socket.create_connection(("100.64.0.1",17443),timeout=12)
+        self.sock=ssl.create_default_context().wrap_socket(raw,server_hostname=self.host)
+        self.sock.settimeout(90)
+if len(sys.argv)!=2 or sys.argv[1] not in ("models","embeddings","chat/completions","audio/transcriptions"):
+    sys.exit("Usage: fleet-magpie models | embeddings | chat/completions | audio/transcriptions (JSON or WAV on stdin)")
+path=sys.argv[1]
+key=os.environ.get("MAGPIE_API_KEY")
+if not key and path!="models":sys.exit("缺少项目 MAGPIE_API_KEY，未发送请求")
+if path=="audio/transcriptions" and not os.environ.get("MAGPIE_ASR"):sys.exit("缺少 MAGPIE_ASR")
+headers={"Authorization":"Bearer "+key} if key else {}
+body=None
+if path!="models":
+    body=sys.stdin.buffer.read((32<<20)+1)
+    if not body or len(body)>32<<20:sys.exit("需提供请求正文，最大 32 MiB")
+    headers["Content-Type"]="application/json"
+    if path=="audio/transcriptions":
+        boundary=os.urandom(16).hex()
+        part=lambda name: ('--'+boundary+'\r\nContent-Disposition: form-data; name="'+name+'"').encode()
+        body=(part("model")+b"\r\n\r\n"+os.environ["MAGPIE_ASR"].encode()+b"\r\n"+part("file")+b'; filename="audio.wav"\r\nContent-Type: audio/wav\r\n\r\n'+body+b'\r\n--'+boundary.encode()+b'--\r\n')
+        headers["Content-Type"]="multipart/form-data; boundary="+boundary
+try:
+    c=Gateway("magpie.hwj123hwj.asia",17443)
+    c.request("GET" if body is None else "POST","/v1/"+path,body,headers)
+    res=c.getresponse()
+    if not key:sys.exit("HTTPS %s · 当前进程未配置项目 MAGPIE_API_KEY，未验证模型"%res.status)
+    if res.status!=200:sys.exit("Magpie HTTP %s"%res.status)
+    result=json.load(res)
+    if path=="models":result=[m["id"] for m in result["data"]]
+    print(json.dumps(result,ensure_ascii=False))
+except (OSError,ValueError,KeyError,TypeError,http.client.HTTPException):
+    sys.exit("请检查私网、证书、项目授权或响应格式")

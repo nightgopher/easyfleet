@@ -124,7 +124,7 @@ multica --profile easyfleet runtime profile create --runtime-type pi --command-n
 
 ### 服务位置与独立任务
 
-Quiet 维护一份单独的 Markdown 清单。发布时只导出四个字段，设备按 Multica daemon ID 绑定，禁止根据同名设备自动改绑。先确认目标是工作台登记的独立 Linux 主机。使用下列命令，参数分别为清单路径、已核对的设备 ID 和 Mini 的 SSH 目标。
+Quiet 维护一份单独的 Markdown 清单。发布时只导出四个基础字段和两个可选 HTTPS 模型入口，设备按 Multica daemon ID 绑定，禁止根据同名设备自动改绑。先确认目标是工作台登记的独立 Linux 主机。使用下列命令，参数分别为清单路径、已核对的设备 ID 和 Mini 的 SSH 目标。
 
 ```sh
 deploy/publish-infrastructure.sh "$QUIET_INVENTORY" "$INFRA_DAEMON_ID" "$MINI_SSH"
@@ -137,11 +137,17 @@ deploy/publish-infrastructure.sh "$QUIET_INVENTORY" "$INFRA_DAEMON_ID" "$MINI_SS
 - 承载服务 = Magpie, Multica, EasyFleet, Bield
 - 模型列表入口 = http://127.0.0.1:13425/v1/models
 - 调度入口 = http://127.0.0.1:17880
+- 模型 API = https://magpie.hwj123hwj.asia/v1
+- 绑定设备模型 API = https://magpie.hwj123hwj.asia:17443/v1
 ```
 
 发布脚本原子替换工作台目录下的 infrastructure.json，原 Markdown 留在知识库。登录后的工作台在读取调度策略时取得清单，刷新即可生效。不要写入密钥、账号或私人台账。回退时还原原文件或移走该文件并刷新页面。服务位置面板应显示已核对的主机名，临时工作区查询网关状态时检查推荐设备，项目任务仍以绑定目录为准。
 
 普通消息、专家工具和交接按本轮目标重建环境资料。它们随消息保存在 Multica，可在消息下展开。基础设施主机的本机入口只附加给该主机上的工具。独立任务打开独立草稿，用户发送后才新建临时会话，不复制项目、摘要和源文件。检查时分别从其他设备和服务主机发起仅回答服务归属的测试。
+
+已登记的执行端按绑定状态接收应用入口。网关说明作为本轮环境上下文附在消息中，不更改原工具的系统指令。只在任务要求联调时使用。模型名、凭据、可用性不从工作台聊天状态推断。
+
+Alice 的 deploy/fleet-magpie 安装在 ~/.local/bin，使用进程内解析和 HTTPS 主机名验证，不修改系统 DNS。将 deploy/magpie-peer.conf 置于 Mini 网关 http 块内原 Multica 监听之后，执行 nginx -t 并平滑重载。只允许指定设备访问四个模型接口。客户端从当前项目环境读取 MAGPIE_API_KEY，models 输出模型 ID，embeddings 与 chat/completions 从标准输入接收 JSON，audio/transcriptions 读取 WAV 并使用 MAGPIE_ASR。未设项目授权仅允许 models 做匿名连通检查。无身份校验的演示站不要接入付费模型。
 
 ### 对话附件
 

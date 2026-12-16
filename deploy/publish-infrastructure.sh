@@ -1,5 +1,5 @@
 #!/bin/bash
-# Publish only the four reviewed fields. Never copy the source vault.
+# Publish only the reviewed fields. Never copy the source vault.
 set -euo pipefail
 doc=${1:?Quiet Markdown file required}
 daemon=${2:?Multica daemon ID required}
@@ -26,5 +26,10 @@ name=field("基础设施主机")
 services=[s.strip() for s in field("承载服务").split(",")]
 require(re.fullmatch("[A-Za-z][A-Za-z0-9_-]{0,31}",name) and re.fullmatch("[a-f0-9-]{36}",sys.argv[2]))
 require(len(services)==len(set(services)) and set(services)<={"Magpie","Multica","EasyFleet","Bield"})
-print(json.dumps(dict(name=name,daemon=sys.argv[2],services=services,models=endpoint("模型列表入口","/v1/models"),scheduler=endpoint("调度入口",""))))
+extra={}
+for key, label, expected in [('gateway','模型 API','https://magpie.hwj123hwj.asia/v1'), ('boundGateway','绑定设备模型 API','https://magpie.hwj123hwj.asia:17443/v1')]:
+    if any(line.startswith('- '+label+' = ') for line in lines):
+        require(field(label)==expected)
+        extra[key]=expected
+print(json.dumps(dict(**extra,name=name,daemon=sys.argv[2],services=services,models=endpoint("模型列表入口","/v1/models"),scheduler=endpoint("调度入口",""))))
 PY

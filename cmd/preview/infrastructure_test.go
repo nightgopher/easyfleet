@@ -20,3 +20,22 @@ func TestInventory(t *testing.T) {
 		}
 	}
 }
+
+func TestGatewayScope(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "facts.json")
+	hosts := map[string]routeHost{"a": {OS: "linux"}}
+	const raw = `{"daemon":"a","name":"Mini","services":["Magpie"],"models":"http://127.0.0.1:13425/v1/models","scheduler":"http://127.0.0.1:17880","gateway":"https://magpie.hwj123hwj.asia/v1","boundGateway":"https://magpie.hwj123hwj.asia:17443/v1"}`
+	for _, ok := range []bool{true, false} {
+		input := raw
+		if !ok {
+			input = strings.ReplaceAll(raw, "magpie.", "other.")
+		}
+		if err := os.WriteFile(file, []byte(input), 0600); err != nil {
+			t.Fatal(err)
+		}
+		i := readInfrastructure(file, hosts)
+		if i == nil || (i.Gateway != "") != ok || (i.BoundGateway != "") != ok {
+			t.Fatal(i)
+		}
+	}
+}
