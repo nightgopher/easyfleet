@@ -1,8 +1,44 @@
+// Only cache the bundled drawing engine, never messages or generated diagrams.
+const diagramHash='4e2cd2728f1a005f53e752a2a497f6c45980b47f0fd13f54156445c8cb9e0fe1'
+const diagramURL='/diagram.min.js'
+let loading
+async function loadDiagram(){
+  const key=diagramURL+'?v='+diagramHash
+  let store
+  try{
+    store=await caches.open('easyfleet-drawing-engine')
+    const hit=await store.match(key)
+    if(hit)return hit
+  }catch{}
+  const response=await fetch(diagramURL,{credentials:'omit',redirect:'error'})
+  if(store&&response.ok){
+    try{
+      const digest=await crypto.subtle.digest('SHA-256',await response.clone().arrayBuffer())
+      const hash=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('')
+      if(hash===diagramHash){
+        await store.put(key,response.clone())
+        for(const old of await store.keys())if(new URL(old.url).search!=='?v='+diagramHash)await store.delete(old)
+      }
+    }catch{}
+  }
+  return response
+}
+function diagram(){
+  loading??=loadDiagram().finally(()=>{loading=null})
+  return loading.then(res=>res.clone())
+}
+self.addEventListener('message',event=>{
+  if(event.data==='warm-diagram')event.waitUntil(diagram().then(()=>{},()=>{}))
+})
 // Only the app entry gets a fallback. Never cache API responses or queue mutations.
 self.addEventListener('install',event=>event.waitUntil(self.skipWaiting()))
 self.addEventListener('activate',event=>event.waitUntil(self.clients.claim()))
 self.addEventListener('fetch',event=>{
   const req=event.request,url=new URL(req.url)
+  if(req.method==='GET'&&url.origin===self.location.origin&&url.pathname===diagramURL&&!url.search&&req.destination==='worker'){
+    event.respondWith(diagram())
+    return
+  }
   if(req.method!=='GET'||req.mode!=='navigate'||url.origin!==self.location.origin||url.pathname!=='/')return
   event.respondWith(fetch(req).catch(()=>new Response(`<!doctype html>
 <html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">

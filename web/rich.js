@@ -22,43 +22,132 @@ window.fleetRich=(()=>{
   function render(text){
     try{return md.render(text)}catch{return '<pre>'+escape(text)+'</pre>'}
   }
-  // Use a disposable worker and image context. Never insert model SVG into the DOM.
-  async function draw(pane){
+  // Overlap the first download with chat history, unless data saving is on.
+  if(location.hash.startsWith('#agent')&&!navigator.connection?.saveData&&navigator.serviceWorker){
+    navigator.serviceWorker.ready.then(reg=>reg.active?.postMessage('warm-diagram')).catch(()=>{})
+  }
+  // One serial queue across message refreshes. Keep results in page memory only.
+  const cache=new Map(),pending=new Map()
+  let worker,idle,running=false,bytes=0
+  function stop(){
+    worker?.terminate()
+    worker=null
+  }
+  function remember(source,img){
+    const size=img.src.length+source.length
+    if(size>4000000)return
+    while(cache.size>=64||bytes+size>4000000){
+      const key=cache.keys().next().value
+      bytes-=cache.get(key).size
+      cache.delete(key)
+    }
+    cache.set(source,{img,size})
+    bytes+=size
+  }
+  async function paint(source){
+    if(source.length>12000)throw Error('图表超过 12000 字符，请拆分后预览')
+    if(!/^(?:gantt|graph|flowchart|sequenceDiagram|classDiagram|stateDiagram(?:-v2)?|erDiagram|xychart-beta)\b/.test(source))
+      throw Error('暂不支持此图表类型，可复制源码')
+    let timer
+    try{
+      const svg=await new Promise((resolve,reject)=>{
+        const cold=!worker
+        worker??=new Worker('/diagram.min.js')
+        const timeout=()=>reject(Error('绘图超时，请重试或简化图表'))
+        timer=setTimeout(timeout,cold?45000:4000)
+        worker.onerror=()=>reject(Error('绘图库加载失败，请刷新重试'))
+        worker.onmessage=e=>{
+          clearTimeout(timer)
+          if(e.data!=='ready')return resolve(e.data)
+          timer=setTimeout(timeout,4000)
+        }
+        worker.postMessage(source)
+      })
+      if(!svg)throw Error(source.startsWith('gantt')?'无法解析排期，请检查日期、任务依赖和时间单位':'图表语法或格式暂不支持，请查看源码')
+      // Never insert model SVG into the DOM.
+      const img=new Image()
+      img.alt='Mermaid 图表，点击切换原始大小'
+      img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg)
+      await img.decode()
+      remember(source,img)
+      return img
+    }catch(e){
+      stop()
+      throw e
+    }finally{clearTimeout(timer)}
+  }
+  function show({box,pane},img,error){
+    if(!box.isConnected)return
+    if(!img){
+      box.textContent=error instanceof DOMException?'图表暂无法预览':error.message
+      box.nextElementSibling.open=true
+      return
+    }
+    const zoom=document.createElement('button')
+    zoom.title=img.alt
+    zoom.append(img.cloneNode())
+    zoom.onclick=()=>zoom.classList.toggle('actual')
+    const bottom=pane.scrollHeight-pane.clientHeight-pane.scrollTop<75
+    box.replaceChildren(zoom)
+    if(bottom)pane.scrollTop=pane.scrollHeight
+  }
+  function nextSource(){
+    let fallback
+    for(const [key,job] of pending){
+      job.targets=job.targets.filter(t=>t.box.isConnected)
+      if(!job.targets.length){
+        pending.delete(key)
+        job.done()
+        continue
+      }
+      fallback??=key
+      if(job.targets.some(({box})=>{
+        const rect=box.getBoundingClientRect()
+        return rect.bottom>0&&rect.top<innerHeight
+      }))return key
+    }
+    return fallback
+  }
+  async function drain(){
+    if(running)return
+    running=true
+    clearTimeout(idle)
+    try{
+      while(pending.size){
+        const source=nextSource()
+        if(source===undefined)break
+        const job=pending.get(source)
+        let img,error
+        try{img=await paint(source)}catch(e){error=e}
+        pending.delete(source)
+        for(const target of job.targets)show(target,img,error)
+        job.done()
+      }
+    }finally{
+      running=false
+      idle=setTimeout(stop,60000)
+    }
+  }
+  function draw(pane){
+    const jobs=[]
     for(const box of pane.querySelectorAll('.graph:not([data-started])')){
-      if(!box.isConnected)return
       box.dataset.started='1'
       const source=box.nextElementSibling.querySelector('code').textContent
-      let worker,timer
-      try{
-        if(source.length>12000||!/^\s*(?:graph|flowchart|sequenceDiagram|classDiagram|stateDiagram(?:-v2)?|erDiagram|xychart-beta)\b/.test(source))throw Error()
-        const svg=await new Promise((resolve,reject)=>{
-          worker=new Worker('/diagram.min.js')
-          timer=setTimeout(reject,30000)
-          worker.onerror=reject
-          worker.onmessage=e=>{
-            if(e.data!=='ready')return resolve(e.data)
-            clearTimeout(timer)
-            timer=setTimeout(reject,4000)
-          }
-          worker.postMessage(source)
-        })
-        if(!svg)throw Error()
-        const img=new Image()
-        img.alt='Mermaid 图表，点击切换原始大小'
-        img.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(svg)
-        await img.decode()
-        const zoom=document.createElement('button')
-        zoom.title=img.alt
-        zoom.append(img)
-        zoom.onclick=()=>zoom.classList.toggle('actual')
-        const bottom=pane.scrollHeight-pane.clientHeight-pane.scrollTop<75
-        box.replaceChildren(zoom)
-        if(bottom)pane.scrollTop=pane.scrollHeight
-      }catch{
-        box.textContent='图表暂无法预览'
-        box.nextElementSibling.open=true
-      }finally{clearTimeout(timer);worker?.terminate()}
+        .replace(/^(?:\s*%%[^\n]*\n)*/,'').trim()
+      const cached=cache.get(source)
+      if(cached){show({box,pane},cached.img);continue}
+      if(!pending.has(source)){
+        const job={targets:[]}
+        job.promise=new Promise(resolve=>{job.done=resolve})
+        pending.set(source,job)
+      }
+      const job=pending.get(source)
+      job.targets.push({box,pane})
+      jobs.push(job.promise)
     }
+    // Let the chat restore its scroll position before prioritising visible charts.
+    if(jobs.length)queueMicrotask(drain)
+    return Promise.all(jobs)
   }
   document.addEventListener('click',async e=>{
     const b=e.target.closest('[data-snippet]')

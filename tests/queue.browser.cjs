@@ -1,0 +1,86 @@
+// Standalone: NODE_PATH=<playwright installation> node tests/queue.browser.cjs
+// Static files and fake dispatch only. No request leaves the browser.
+const {chromium}=require('playwright')
+const assert=require('node:assert/strict')
+const path=require('node:path')
+;(async()=>{
+ const browser=await chromium.launch({channel:'chrome'})
+ try{
+ const p=await browser.newPage({serviceWorkers:'block',viewport:{width:1370,height:820}})
+ p.setDefaultTimeout(6500)
+ const errors=[],sent=[],links={},data={a:[{role:'user',content:'验证开发环境',created_at:'2026-12-01T00:00:00Z'},{role:'assistant',content:'检查完成。\n/Users/hidden/private\n密码 abc',created_at:'2026-12-01T00:00:01Z'}]}
+ const rs=['Mini','Mac','Alice'].map((name,i)=>({id:String(i),daemon_id:name,workspace_id:'w',owner_id:'u',status:'online',name:'Codex ('+name+')',provider:'codex'}))
+ const agents=rs.map(r=>({id:'ag'+r.id,model:'example',workspace_id:'w',runtime_id:r.id,permission_mode:'private',owner_id:'u'}))
+ const chats=[{id:'a',agent_id:'ag0',workspace_id:'w',creator_id:'u',title:'跨设备验收',status:'active',project_id:'pr'}]
+ let queue=[],active=true,cap=true,conflict=false,seq=0
+ p.on('pageerror',e=>errors.push(String(e)))
+ await p.route('**/*',async route=>{
+  const req=route.request(),url=new URL(req.url()),x=url.pathname
+  if(url.hostname!=='preview.test')return route.abort()
+  if(!x.startsWith('/dispatch/')&&!x.startsWith('/api/'))return route.fulfill({path:path.join(__dirname,'../web',x==='/'?'index.html':x)})
+  const body=req.postDataJSON()
+  let value=({'/api/status':{Devices:[]},'/api/jobs':[], '/dispatch/me':{id:'u'},'/dispatch/workspaces':[{slug:'easyfleet',id:'w'}],'/dispatch/runtimes':rs,'/dispatch/agents':agents,'/dispatch/chat/sessions':chats,'/dispatch/projects':{projects:[{title:'测试工程',visibility:'private',workspace_id:'w',id:'pr'}]},'/dispatch/projects/pr/resources':{resources:rs.slice(0,3).map(r=>({resource_type:'local_directory',resource_ref:{daemon_id:r.daemon_id,local_path:'/home/'+r.daemon_id+'/Projects/test'}}))},'/dispatch/routing':{hosts:{Mini:{os:'linux',bound:false},Mac:{os:'mac',bound:false},Alice:{os:'mac',bound:true}},terms:[]},'/dispatch/threads':links})[x]||{}
+  if(x.endsWith('/pending-task'))value=active?{task_id:'main',status:'running',supports_queue:true,can_supplement:cap,queued_tasks:queue}:{}
+  if(x.endsWith('/a/messages')){
+   if(body){
+    assert.ok(body.submission_id)
+    sent.push(body)
+    const task_id='q'+(++seq)
+    if(!body.steer)queue.push({task_id,content:body.content,status:'queued'})
+    value={task_id,queued:!body.steer,steered:body.steer}
+   }else value=data.a
+  }
+  if(x.endsWith('/main/messages'))value={events:[],last:0}
+  if(x.endsWith('/prioritize')){
+   const n=queue.findIndex(q=>x.endsWith('/'+q.task_id+'/prioritize'))
+   assert(n>=0);queue.unshift(queue.splice(n,1)[0])
+  }
+  if(x.endsWith('/cancel')){
+   if(x.endsWith('/main/cancel'))active=false
+   else{
+    assert.equal(url.searchParams.get('expected_status'),'queued')
+    assert.equal(url.searchParams.get('chat_session_id'),'a')
+    assert(['edit','remove'].includes(url.searchParams.get('queue_action')))
+    if(conflict)return route.fulfill({status:409,json:{}})
+    queue=queue.filter(q=>!x.endsWith('/'+q.task_id+'/cancel'))
+   }
+  }
+  await route.fulfill({json:value})
+ })
+ const click=s=>p.click(s),fill=s=>p.fill('#prompt',s)
+ await p.goto('https://preview.test/#agent/a')
+ await p.waitForSelector('#stopTurn')
+ await p.keyboard.press('Enter')
+ await fill('第一条');await p.press('#prompt','Enter')
+ await p.waitForSelector('[data-queued=q1]')
+ await fill('第二条');await click('#submitTask')
+ await p.waitForSelector('[data-queued=q2]')
+ assert(active)
+ await p.reload()
+ await click('[data-queued=q2] [data-queue-op=first]')
+ await p.waitForSelector('[data-queued=q2]:first-of-type')
+ await click('[data-queued=q2] [data-queue-op=edit]')
+ await p.waitForFunction(()=>document.querySelector('#prompt').value==='第二条')
+ await fill('中途修正');await click('#steerTurn')
+ await p.waitForFunction(()=>document.querySelector('#prompt').value==='')
+ assert.equal(sent.at(-1).steer,true)
+ assert.equal(queue.length,1)
+ for(const width of [1180,721,390,320]){
+   await p.setViewportSize({width,height:720})
+   assert(await p.evaluate(()=>document.querySelector('#compose').scrollWidth<=document.querySelector('#compose').clientWidth+1),'overflow '+width)
+ }
+ conflict=true
+ await click('[data-queue-op=remove]')
+ await p.waitForFunction(()=>document.querySelector('#toast').innerText.includes('已离开队列'))
+ assert(active)
+ conflict=false;cap=false
+ await click('[data-queue-op=remove]')
+ await p.waitForSelector('#turnQueue',{state:'hidden'})
+ assert(!await p.isVisible('#steerTurn'))
+ await click('#stopTurn')
+ await p.waitForSelector('#stopTurn',{state:'hidden'})
+ assert(!active)
+ assert.deepEqual(errors,[])
+ console.log('PASS queue, reload, prioritize, edit, steer, conditional remove, stop, mobile')
+ }finally{await browser.close()}
+})()

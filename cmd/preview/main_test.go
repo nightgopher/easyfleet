@@ -22,6 +22,8 @@ func TestPreviewRoutes(t *testing.T) {
 		{"POST", "/dispatch/chat/sessions/a-1/messages", true, 201},
 		{"POST", "/dispatch/runtimes/a-1/models", true, 201},
 		{"POST", "/dispatch/tasks/a-1/cancel", true, 201},
+		{"GET", "/dispatch/chat/pending-tasks", true, 201},
+		{"POST", "/dispatch/chat/pending-tasks", true, 404},
 		{"POST", "/dispatch/agents", false, 403},
 		{"DELETE", "/dispatch/chat/sessions/a-1", true, 403},
 		{"POST", "/dispatch/workspaces", true, 404},
@@ -68,6 +70,29 @@ func TestLocations(t *testing.T) {
 		req := folderRequest{Parts: tc.parts}
 		if req.resolve(roots) != tc.want {
 			t.Errorf("unexpected access %v", tc.parts)
+		}
+	}
+}
+
+func TestQueueGateway(t *testing.T) {
+	const query = "expected_status=queued&chat_session_id=a&queue_action=edit"
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/tasks/b/cancel" && r.URL.RawQuery == query || r.URL.Path == "/api/chat/sessions/a/queued-tasks/b/prioritize" {
+			w.WriteHeader(204)
+			return
+		}
+		t.Errorf("unexpected %s", r.URL)
+	}))
+	defer backend.Close()
+	h := handler(proxy(backend.URL, false), nil, nil)
+	for _, path := range []string{"/dispatch/tasks/b/cancel?" + query, "/dispatch/chat/sessions/a/queued-tasks/b/prioritize"} {
+		req := httptest.NewRequest("POST", "http://"+addr+path, nil)
+		req.Header.Set("Origin", "http://"+addr)
+		req.Header.Set("X-Fleet", "1")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != 204 {
+			t.Errorf("%s: %d", path, w.Code)
 		}
 	}
 }

@@ -1,0 +1,180 @@
+#!/usr/bin/env python3
+"""One authorized Feishu meeting per invocation, bot identity only."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime, timezone, timedelta
+
+
+def number(value):
+    match = re.fullmatch(r'(?:https://vc\.feishu\.cn/j/)?(\d{9,12})/?', value.replace(' ', ''), re.ASCII)
+    if not match:
+        raise argparse.ArgumentTypeError('请输入飞书会议号或入会链接')
+    return match[1]
+
+
+def call(action, *args):
+    reply = subprocess.run(['lark-cli', 'vc', '+meeting-' + action, '--as', 'bot',
+                            '--format', 'json', *args], capture_output=True, timeout=45)
+    if reply.returncode:
+        raise RuntimeError(f'飞书 {action} 失败，请检查机器人权限、会议状态及主持人设置')
+    result = json.loads(reply.stdout)
+    if result.get('ok') is False:
+        raise RuntimeError(f'飞书 {action} 未成功')
+    return result.get('data', result)
+
+
+def stamp(value):
+    if str(value).isdigit():
+        dt = datetime.fromtimestamp(int(value) / 1000, timezone.utc)
+    else:
+        dt = datetime.fromisoformat(value.replace('Z', '+00:00'))
+    return dt.astimezone(timezone(timedelta(hours=8))).isoformat(timespec='seconds')
+
+
+def merge(rows, data, mid):
+    if str(data['meeting']['id']) != mid or data.get('has_more'):
+        raise ValueError('会议不匹配或分页未完成')
+    for e in data['events']:
+        if e.get('event_type') != 'transcript_received':
+            continue
+        p = e['payload']
+        if str(p['meeting']['id']) != mid:
+            continue
+        for i, item in enumerate(p.get('transcript_received_items', [])):
+            text = ' '.join(item.get('text', '').split())
+            if not text:
+                continue
+            key = str(item.get('sentence_id') or f"{e['event_id']}-{i}")
+            rows[key] = dict(start=stamp(item['start_time_ms']), end=stamp(item['end_time_ms']),
+                             speaker=(item.get('speaker') or {}).get('user_name', ''), text=text)
+
+
+def save(path, text):
+    with tempfile.NamedTemporaryFile(dir=path.parent, mode='w', encoding='utf8', delete=False) as f:
+        f.write(text)
+    os.replace(f.name, path)
+
+
+def collect(mid, deadline):
+    folder = Path.home() / '.local/share/easyfleet/meetings' / mid
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+    path = folder / 'captions.json'
+    rows = json.loads(path.read_text()) if path.exists() else {}
+    start = []
+    failures = 0
+    while True:
+        try:
+            data = call('events', '--meeting-id', mid, '--page-all', '--page-size', '100', *start)
+            merge(rows, data, mid)
+            save(path, json.dumps(rows, ensure_ascii=False))
+            status = data['meeting'].get('status')
+            print(mid, status, len(rows), '条字幕' if rows else '等待有效字幕', flush=True)
+            if rows:
+                last = max(r['start'] for r in rows.values())
+                start = ['--start', str(int(datetime.fromisoformat(last).timestamp()) - 90)]
+            failures = 0
+            if status in ('ended', 'finished', 'end') or data['meeting'].get('end_time'):
+                return True
+        except (RuntimeError, subprocess.TimeoutExpired):
+            failures += 1
+            if failures >= 3 or time.monotonic() >= deadline:
+                raise
+            print('字幕暂不可用，将重试', file=sys.stderr)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return
+        time.sleep(min(30, remaining))
+
+
+def lookup(mid, query):
+    path = Path.home() / '.local/share/easyfleet/meetings' / mid / 'captions.json'
+    rows = sorted(json.loads(path.read_text()).values(), key=lambda r: r['start'])
+    query = query.strip().casefold()
+    if not query:
+        raise ValueError('请输入关键词或时分秒')
+    if re.fullmatch(r'[0-9]{2}:[0-9]{2}(:[0-9]{2})?', query):
+        indexes = [i for i, r in enumerate(rows) if r['start'][11:].startswith(query)]
+    else:
+        indexes = [i for i, r in enumerate(rows) if query in r['text'].casefold()]
+    if not indexes:
+        print('没有找到对应字幕')
+    for i in sorted({n for i in indexes for n in range(max(0, i-1), min(len(rows), i+2))}):
+        r = rows[i]
+        print('>' if i in indexes else ' ', r['start'][11:19],
+              ''.join(c for c in r['text'] if c.isprintable()))
+
+
+def check_citations(text, rows):
+    known = {r['start'][11:19] for r in rows}
+    cited = set(re.findall(r'\[([0-9]{2}:[0-9]{2}:[0-9]{2})\]', text))
+    if not cited or not cited <= known:
+        raise ValueError('纪要缺少有效原话时间，或引用了不存在的时间。未覆盖已有草稿。')
+
+
+def review(mid, model):
+    folder = Path.home() / '.local/share/easyfleet/meetings' / mid
+    rows = json.loads((folder / 'captions.json').read_text()).values()
+    source = '\n'.join(f"{r['start'][:10]} [{r['start'][11:19]}] {r['text']}" for r in sorted(rows, key=lambda r:r['start']))
+    if not source:
+        raise ValueError('没有有效字幕')
+    role = Path(__file__).resolve().parents[1] / 'agents/meeting/AGENTS.md'
+    reply = subprocess.run(['pi', '--no-session', '--no-tools', '--no-extensions', '--no-skills',
+                            '--no-context-files', '--no-prompt-templates', '--no-themes',
+                            '--append-system-prompt', str(role), '--model', model, '-p',
+                            '整理以下单场会议的字幕，时间为北京时间。'],
+                           input=source, text=True, capture_output=True, timeout=300)
+    if reply.returncode or not reply.stdout.strip():
+        raise RuntimeError('Pi 未生成有效纪要，字幕仍在本地')
+    check_citations(reply.stdout, rows)
+    save(folder / 'draft.md', reply.stdout)
+    print(folder / 'draft.md')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    task = parser.add_mutually_exclusive_group(required=True)
+    task.add_argument('--join', type=number, help='用机器人加入指定会议')
+    task.add_argument('--review', help='仅整理本机已保存的会议实例 ID')
+    task.add_argument('--lookup', nargs=2, metavar=('ID', 'QUERY'), help='本机按关键词或北京时间查原话')
+    parser.add_argument('--model', help='整理时将字幕正文发送给此 Pi 模型')
+    parser.add_argument('--minutes', type=int, default=60)
+    args = parser.parse_args()
+    if args.lookup:
+        if not re.fullmatch('[0-9]+', args.lookup[0]):
+            parser.error('请提供会议实例 ID')
+        return lookup(*args.lookup)
+    if args.review is not None:
+        if not args.model or not re.fullmatch('[0-9]+', args.review):
+            parser.error('请提供会议实例 ID 和 --model')
+        return review(args.review, args.model)
+    if not 1 <= args.minutes <= 240 or args.model:
+        parser.error('入会仅采集字幕，时长须为 1 到 240 分钟')
+    meeting = call('join', '--meeting-number', args.join)['meeting']
+    mid = str(meeting['id'])
+    if not re.fullmatch('[0-9]+', mid):
+        raise ValueError('飞书未返回有效会议实例 ID')
+    ended = False
+    try:
+        if str(meeting['meeting_no']) != args.join:
+            raise ValueError('会议号不匹配')
+        ended = collect(mid, time.monotonic() + args.minutes * 60)
+    finally:
+        if not ended:
+            call('leave', '--meeting-id', mid)
+
+
+if __name__ == '__main__':
+    os.umask(0o077)
+    signal.signal(signal.SIGTERM, signal.default_int_handler)
+    try:
+        main()
+    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired, KeyError) as exc:
+        sys.exit(str(exc))

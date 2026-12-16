@@ -214,4 +214,82 @@
 .taskProgress{margin:12px 0 22px;overflow-wrap:anywhere}
 .taskProgress small{font-weight:400;color:var(--sub)}
 .taskProgress details{border-left:2px solid #a4ccbe;margin:6px 0}
-body[data-fleet-running="true"] #recent .thread.chosen small:before{content:'执行中 · ';color:#067560}
+
+.rolePage{max-width:770px;margin:0 auto;padding:12px 0 36px}
+.rolePage h1{margin:0;letter-spacing:-.03em}
+.rolePage p,.rolePage small,.referenceList{font-weight:400;color:var(--sub);font-size:13px;line-height:1.7}
+.roleTag{color:var(--accent);background:var(--tint);border-radius:20px;padding:5px 12px}
+.rolePage label{display:block;font-weight:600}
+.roleScope{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:24px 0 18px}
+.roleScope label{min-width:0}
+.rolePage :is(select,textarea){display:block;width:100%;max-width:100%;min-height:42px;margin:7px 0;padding:10px 12px;font:inherit;font-weight:400;color:var(--ink);background:var(--surface,white);border:1px solid var(--line);border-radius:10px}
+.rolePage textarea{resize:vertical}
+.rolePage .box{margin:0 0 16px;padding:20px}
+.rolePage small+label{margin-top:16px}
+.roleSource{padding:14px 0;border-top:1px solid var(--line)}
+.roleSource label{display:flex;align-items:center;gap:9px;cursor:pointer;font-weight:500}
+.roleSource input{flex:none;accent-color:var(--accent);width:17px;height:17px}
+.roleSource summary,.referenceList summary{color:var(--sub);font-size:12px;cursor:pointer;padding:6px 0}
+.roleSource summary{margin-left:30px}
+.rolePage pre,.referenceList pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--wash);padding:14px;border-radius:10px;max-height:280px;overflow:auto;font:inherit;line-height:1.75}
+.referenceList{max-width:100%;width:fit-content}
+.roleActions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+@media(max-width:600px){.roleScope{grid-template-columns:1fr;gap:8px}.rolePage .box{padding:14px}.rolePage :is(select,textarea){font-size:16px}}
+#rolePick,.meta button[data-decision]{color:var(--accent);font-weight:600}
+#rolePick{margin-bottom:12px;background:var(--wash);padding:10px 14px}
+.roleSource,.quietDialog{overflow-wrap:anywhere}
+.roleSource>small{display:block;margin-left:30px;font-size:12px}
+dialog.quietDialog{width:min(570px,94vw);max-height:88dvh;margin:auto;padding:22px;border:1px solid var(--line);border-radius:18px;background:var(--surface,white);color:var(--ink);box-shadow:0 18px 70px #00271d29}
+.quietDialog::backdrop{background:#11282059}
+.quietDialog h2{font-size:18px;margin:0}
+.quietDialog .section{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:14px}
+.quietDialog .section button,.quietRows small{flex:none}
+.quietDialog input[type=search]{width:100%;border:1px solid var(--line);border-radius:10px;background:var(--wash);color:inherit;font:inherit;padding:11px}
+.quietTrail{font-size:13px;padding:10px 0;color:var(--sub)}
+.quietTrail button,.quietDialog summary{color:var(--accent);cursor:pointer}
+.quietRows{overflow:auto;max-height:35dvh;margin-bottom:12px}
+.quietRows>div{display:flex;align-items:center;border-top:1px solid var(--line);gap:8px}
+.quietRows input{width:18px;height:18px;flex:none;accent-color:var(--accent)}
+.quietRows div button{display:flex;align-items:center;gap:8px;flex:1;min-width:0;text-align:left;padding:12px 6px}
+.quietRows span{flex:1;min-width:0}
+.quietRows svg{width:17px;height:17px;flex:none}
+.quietDialog [role=status]:empty{display:none}
+.quietDialog label{margin-top:16px}
+.quietDialog .roleActions{position:static;flex-wrap:wrap}
+.meetingPage{overflow-wrap:anywhere}
+.meetingPage .roleActions{margin:16px 0;gap:24px}
+.meetingPage h2{margin:0;font-size:17px}
+.meetingPage form>label{margin-bottom:14px}
+.meetingPage .meetRow{display:grid;gap:6px;text-align:left;width:100%;justify-content:stretch}
+.meetingPage .meetRow:hover{border-color:var(--accent)}
+.meetingPage input[type=search]{display:block;width:100%;border:1px solid var(--line);border-radius:9px;color:inherit;background:transparent;padding:10px;margin:14px 0}
+.meetingPage time{color:var(--accent);font-variant-numeric:tabular-nums;margin-right:8px}
+.meetingPage summary{cursor:pointer}
+.meetingPage .section{flex-wrap:wrap;gap:8px}
+#meetLines{max-height:45vh;overflow:auto}
+#meetLines p{color:var(--ink)}
+#meetStop{color:#bc5523}
+.expertHub{max-width:870px}
+.expertHub .section{flex-wrap:wrap;gap:10px}
+#expertGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:22px 0}
+#expertGrid .expertCard{display:flex;flex-direction:column;gap:12px;margin:0;overflow-wrap:anywhere}
+.expertCard>p{flex:1;white-space:pre-line;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.expertHead,.expertName{display:flex;align-items:center;gap:12px;min-width:0}
+.expertHead>div{min-width:0;overflow-wrap:anywhere}
+.expertIcon{display:grid;place-items:center;width:46px;height:46px;border-radius:14px;flex:none;background:var(--tint);color:var(--accent);font-size:14px;font-weight:650;overflow:hidden}
+.expertCard:nth-child(3n+2) .expertIcon{background:#e7effd;color:#395e9d}
+.expertCard:nth-child(3n) .expertIcon{background:#f3ebfc;color:#7048a3}
+.expertName label:first-child{max-width:100px}
+.expertName label+label{flex:1;min-width:0}
+#expertEdit input:not([type=checkbox]),#expertPicker{border:1px solid var(--line);border-radius:10px;font:inherit;color:var(--ink);background:var(--wash);padding:10px}
+#expertEdit input:not([type=checkbox]){display:block;width:100%;margin:7px 0;font-weight:400}
+#expertEdit .box>label{margin-top:10px}
+#expertPicker{cursor:pointer;border-radius:22px;color:var(--accent);font-size:13px;padding:7px 12px;max-width:160px}
+#expertMessages{padding:14px 0;overflow-wrap:anywhere}
+#expertMessages article{margin:16px 0}
+#expertComposer textarea{border:0;padding:5px;outline-offset:4px}
+#expertComposer select{width:auto;max-width:55%;margin:0}
+#expertComposer .primary{margin-left:auto}
+#expertChat>p{margin-bottom:18px}
+.expertMeetName{margin-bottom:10px}
+@media(max-width:680px){#expertGrid{grid-template-columns:1fr}#expertComposer select{max-width:100%}}

@@ -1,0 +1,15 @@
+[Unit]
+Description=EasyFleet private meeting expert
+After=network-online.target
+[Service]
+WorkingDirectory=%h/easyfleet/workbench
+Environment=PATH=%h/.local/share/easyfleet/meeting-runtime/node_modules/.bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PI_CODING_AGENT_DIR=%h/.local/share/easyfleet/meeting-runtime/agent
+EnvironmentFile=%h/.config/easyagent/core.env
+ExecStart=/usr/bin/python3 -IB deploy/meeting_service.py
+UMask=0077
+Restart=on-failure
+RestartSec=4
+NoNewPrivileges=true
+[Install]
+WantedBy=default.target

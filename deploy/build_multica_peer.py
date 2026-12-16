@@ -7,11 +7,12 @@ import subprocess
 import sys
 import tempfile
 
-if len(sys.argv) != 5:
-    raise SystemExit("Usage: build_multica_peer.py SERVER_DIR OUTPUT HOSTNAME PRIVATE_IP")
-host = sys.argv[3].lower()
-address = ipaddress.ip_address(sys.argv[4])
-if (not re.fullmatch(r"[a-z0-9.-]+", host)
+if len(sys.argv) not in (3,5):
+    raise SystemExit("Usage: build_multica_peer.py SERVER_DIR OUTPUT [HOSTNAME PRIVATE_IP]")
+peer = len(sys.argv)==5
+host = sys.argv[3].lower() if peer else ''
+address = ipaddress.ip_address(sys.argv[4]) if peer else None
+if peer and (not re.fullmatch(r"[a-z0-9.-]+", host)
         or address not in ipaddress.ip_network("100.64.0.0/10")):
     raise SystemExit("Expected DNS name and private peer address")
 server = Path(sys.argv[1]).resolve()
@@ -73,12 +74,37 @@ with tempfile.TemporaryDirectory() as tmp:
         dst.write_text(body.replace('@HOST@', host).replace('@ADDRESS@', str(address)))
         subprocess.run(['gofmt','-w',dst],check=True)
         replacements[str(source/name)] = str(dst)
-    overlay('fleet_peer.go', dial)
-    overlay('fleet_peer_test.go', test)
+    # EasyFleet in-place chat takes the same path mutex as issue writers.
+    # The upstream prompt already omits the shared-directory warning for locked tasks.
+    lock = (source/'local_directory.go').read_text()
+    token = 'func localDirectoryLockExempt(task Task) bool {\n\treturn task.ChatSessionID != ""'
+    if lock.count(token)!=1: raise SystemExit('Unexpected path mutex code')
+    overlay('local_directory.go',lock.replace(token,token+' && task.WorkspaceSlug != "easyfleet"'))
+    overlay('fleet_lock_test.go', """package daemon
+import "testing"
+func TestFleetChatLock(t *testing.T) {
+ if localDirectoryLockExempt(Task{ChatSessionID:"s",WorkspaceSlug:"easyfleet"}) {t.Fatal("unlocked")}
+ if !localDirectoryLockExempt(Task{ChatSessionID:"s",WorkspaceSlug:"other"}) {t.Fatal("unexpected scope")}
+}
+""")
+    if peer:
+        cli = source.parent/'cli'
+        body = (cli/'client.go').read_text()
+        skip='if httptransport.RootCAs() == nil {\n\t\treturn nil\n\t}'
+        token='httptransport.ApplyRootCAs(t)'
+        if body.count(skip)!=1 or body.count(token)!=1: raise SystemExit('Unexpected CLI transport')
+        def cli_overlay(name,body):
+            overlay('cli_'+name,body)
+            replacements[str(cli/name)] = replacements.pop(str(source/('cli_'+name)))
+        cli_overlay('client.go',body.replace(skip,'').replace(token,token+'\n t.DialContext = fleetDial(t.DialContext)'))
+        cli_overlay('fleet_peer.go',dial.replace('package daemon','package cli'))
+        cli_overlay('fleet_peer_test.go',test.replace('package daemon','package cli').replace('newAPITransport()','DefaultTransport()'))
+    if peer: overlay('fleet_peer.go', dial)
+    if peer: overlay('fleet_peer_test.go', test)
     for name, token, code in [
         ('client.go','httptransport.ApplyRootCAs(t)', 't.DialContext = fleetDial(t.DialContext)'),
         ('wakeup.go','dialer := websocket.Dialer{','NetDialContext: fleetDial(nil),'),
-    ]:
+    ] if peer else []:
         body = (source/name).read_text()
         if body.count(token) != 1:
             raise SystemExit('Unexpected upstream code in '+name)
@@ -87,6 +113,9 @@ with tempfile.TemporaryDirectory() as tmp:
     manifest.write_text(json.dumps({'Replace':replacements}))
     def run(*args):
         subprocess.run(args,cwd=server,check=True)
-    run('go','test','-overlay',manifest,'-run','TestFleetPeerRoute|Test.*Wakeup|Test.*APITransport','./internal/daemon')
+    run('go','test','-overlay',manifest,'-run','TestFleet|Test.*LocalDirectoryLock|Test.*APITransport','./internal/daemon','./internal/cli')
     flags = '-s -w -X main.version=0.15.1 -X main.commit='+revision[:9]+'-fleet -X main.buildCommit='+revision
-    run('go','build','-overlay',manifest,'-trimpath','-ldflags',flags,'-o',output,'./cmd/multica')
+    import os
+    env=dict(os.environ)
+    if env.get('FLEET_TARGET_LINUX')=='1':env.update(GOOS='linux',GOARCH='amd64',CGO_ENABLED='0')
+    subprocess.run(['go','build','-overlay',str(manifest),'-trimpath','-ldflags',flags,'-o',output,'./cmd/multica'],cwd=server,check=True,env=env)

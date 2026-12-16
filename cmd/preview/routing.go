@@ -94,7 +94,7 @@ func routing(w http.ResponseWriter, r *http.Request, mc http.Handler) {
 				hosts[id] = routeHost{OS: osName, Bound: id == *directoryDaemon, Folders: folderTarget(id) != "" && len(locations[id]) > 0}
 			}
 		}
-		json.NewEncoder(w).Encode(map[string]any{"hosts": hosts, "terms": vocabulary})
+		json.NewEncoder(w).Encode(map[string]any{"hosts": hosts, "terms": vocabulary, "infrastructure": readInfrastructure("infrastructure.json", hosts)})
 		return
 	}
 	var in struct {

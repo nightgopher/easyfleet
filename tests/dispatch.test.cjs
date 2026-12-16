@@ -31,7 +31,8 @@ async function setup({status=200,history=false,auto=false}={}){
     const path=url.split('?')[0].slice('/dispatch'.length)
     if(status!==200||fixtures.fail===path)return {ok:false,status:fixtures.fail?502:status,json:async()=>({})}
     let data=fixtures[path]
-    if(path==='/folders'&&fixtures.inspect){
+    if(path==='/meetings'&&JSON.parse(opts.body).action==='expert-list')data={roles:[]}
+    else if(path==='/folders'&&fixtures.inspect){
       const {daemon,parts}=JSON.parse(opts.body)
       data=parts.length?{path:'/work/unit',git:fixtures.inspect[daemon]}:{names:['work']}
     }else if(path==='/routing'&&opts.method==='POST'){

@@ -37,6 +37,7 @@ type repoResult struct {
 	URL     string     `json:"url,omitempty"`
 }
 type listing struct {
+	Product json.RawMessage `json:"product,omitempty"`
 	repoResult
 	Git     *checkout `json:"git,omitempty"`
 	Path    string    `json:"path"`
@@ -46,6 +47,7 @@ type listing struct {
 	Virtual bool      `json:"virtual"`
 }
 type directoryJob struct {
+	Product *productRequest `json:"product,omitempty"`
 	repoAction
 	Inspect bool     `json:"inspect,omitempty"`
 	ID      string   `json:"id"`
@@ -130,12 +132,18 @@ func (pool directoryPool) directories(w http.ResponseWriter, r *http.Request, mc
 		w.Write(raw)
 		return
 	}
+	b.dispatchJob(w, &directoryJob{repoAction: f.repoAction, Parts: f.Parts, Inspect: f.Inspect, ctx: ctx})
+}
+
+func (b *broker) dispatchJob(w http.ResponseWriter, job *directoryJob) {
+	ctx := job.ctx
 	var id [16]byte
 	if _, err := rand.Read(id[:]); err != nil {
-		http.Error(w, "unavailable", 503)
+		w.WriteHeader(503)
 		return
 	}
-	job := &directoryJob{repoAction: f.repoAction, ID: hex.EncodeToString(id[:]), Parts: f.Parts, Inspect: f.Inspect, result: make(chan *listing, 1), ctx: ctx}
+	job.ID = hex.EncodeToString(id[:])
+	job.result = make(chan *listing, 1)
 	b.waiting.Store(job.ID, job)
 	defer b.waiting.Delete(job.ID)
 	select {
@@ -176,6 +184,7 @@ func (b *broker) worker(w http.ResponseWriter, r *http.Request) {
 		}
 	case "/_directories/result":
 		var v struct {
+			Product json.RawMessage
 			repoResult
 			ID    string
 			Path  string
@@ -190,7 +199,11 @@ func (b *broker) worker(w http.ResponseWriter, r *http.Request) {
 		if ok {
 			j := value.(*directoryJob)
 			var data *listing
-			if v.Names != nil && strings.HasPrefix(v.Path, "/") && strings.HasSuffix(v.Path, "/"+strings.Join(j.Parts, "/")) {
+			if j.Product != nil {
+				if len(v.Product) > 0 && len(v.Product) <= 65536 {
+					data = &listing{Product: v.Product}
+				}
+			} else if v.Names != nil && strings.HasPrefix(v.Path, "/") && strings.HasSuffix(v.Path, "/"+strings.Join(j.Parts, "/")) {
 				data = &listing{Path: v.Path, Names: v.Names, Parts: j.Parts, Root: "可访问的位置"}
 				if j.Op != "" {
 					data.repoResult = v.repoResult
@@ -276,6 +289,14 @@ func production(mc http.Handler) http.Handler {
 				}
 				if sub == "/routing" && (post || r.Method == "GET") {
 					routing(w, r, mc)
+					return
+				}
+				if post && sub == "/meetings" {
+					meetings(w, r, mc)
+					return
+				}
+				if post && sub == "/product" {
+					pool.product(w, r, mc)
 					return
 				}
 				if post && sub == "/folders" {

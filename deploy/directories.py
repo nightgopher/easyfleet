@@ -22,7 +22,7 @@ opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect
 
 def post(route, payload):
     request = urllib.request.Request(BASE + "/_directories/" + route,
-        data=json.dumps(payload).encode(), headers={"Content-Type": "application/json"})
+        data=json.dumps(payload, ensure_ascii=False).encode(), headers={"Content-Type": "application/json"})
     with opener.open(request, timeout=40) as response:
         if response.status != 204:
             return json.loads(response.read(65536))
@@ -234,7 +234,200 @@ def clone_repo(parts, url, repo, bundle=None, head=""):
         os.close(fd)
 
 
+# Only Quiet resolves documents. Never turn a browser value into a filesystem path.
+def quiet(*args, markdown=None):
+    from pathlib import Path
+    return json.loads(subprocess.check_output(
+        [str(Path.home()/".local/bin/quiet"), *args, "--json"],
+        input=markdown, timeout=4, stderr=subprocess.DEVNULL, text=True))
+
+
+def quiet_catalog(sources):
+    legacy = {v["note"]: k for k, v in sources.items() if not v.get("start") and not v.get("end")}
+    catalog = {}
+    for item in quiet("ls", "-r"):
+        path, kind = item["path"], item["kind"]
+        if kind not in ("folder", "md", "doc") or item.get("available") is False:
+            continue
+        uid = item.get("id") or item.get("key")
+        if not uid:
+            continue
+        ident = "q-" + hashlib.sha256((path+"\0"+uid).encode()).hexdigest()[:32]
+        if kind != "folder":
+            ident = legacy.get(path, ident)
+        catalog[ident] = dict(note=path, title=item.get("title") or path.rsplit("/",1)[-1],
+                              uid=uid, folder=kind=="folder")
+    return catalog
+
+
+def browse_quiet(req, catalog):
+    parent = req.get("folder")
+    if parent and not catalog.get(parent, {}).get("folder"):
+        return dict(error="目录已变化，请重新打开 Quiet")
+    prefix = catalog[parent]["note"] + "/" if parent else ""
+    query = req.get("query","").strip().casefold()
+    rows = []
+    for ident, item in catalog.items():
+        name = item["note"].removeprefix(prefix)
+        if not item["note"].startswith(prefix) or ("/" in name and not query) or query not in name.casefold():
+            continue
+        row = dict(id=ident, name=name, folder=item["folder"])
+        if item["folder"]:
+            children = [k for k,v in catalog.items() if not v["folder"] and v["note"].startswith(item["note"]+"/")]
+            row.update(count=len(children), items=children if len(children)<=6 else [])
+        rows.append(row)
+    rows.sort(key=lambda r:(not r["folder"],r["name"].casefold()))
+    start = max(0, req.get("offset",0))
+    return dict(rows=rows[start:start+30], total=len(rows))
+
+
+# Short-lived previews belong to this helper instance. Restarting invalidates them.
+_previews = {}
+
+
+def decision_action(req, selected, catalog):
+    import secrets
+    now = time.monotonic()
+    for key in list(_previews):
+        if _previews[key][0] < now:
+            del _previews[key]
+    project = req["project"]
+    commit = req["action"] == "commit"
+    if commit:
+        saved = _previews.get(req.get("ticket"))
+        if not saved or saved[1] != project:
+            return dict(error="预览已失效，请核对文档后重新预览")
+        _, _, ident, uid, path, rev, markdown, marker = saved
+    else:
+        ident = req.get("destination")
+    item = catalog.get(ident)
+    if ident not in selected or not item or item["folder"]:
+        return dict(error="请先在 Agent 配置中保存目标文档")
+    if commit and (item["uid"],item["note"]) != (uid,path):
+        return dict(error="目标已变化，请重新预览")
+    uid, path = item["uid"], item["note"]
+    quiet("outline",uid)
+    current = quiet("read",uid)
+    if current["path"] != path:
+        return dict(error="文档位置已变化，请重新选择")
+    if not commit:
+        text = req.get("decision","").strip()
+        meeting = req["action"]=="meeting-preview"
+        if not text or len(text)>(4000 if meeting else 1600) or "\0" in text:
+            return dict(error="请填写 1 至 4000 字的纪要" if meeting else "请填写 1 至 1600 字的决策内容")
+        rev = current["rev"]
+        marker = "EF-" + hashlib.sha256((project+("meeting" if meeting else "")+"\0"+text).encode()).hexdigest()[:16]
+        markdown = ("## 会议纪要 · " if meeting else "## 已确认决策 · ")+time.strftime("%Y-%m-%d")+" · "+marker+"\n\n"+text
+    if marker in current["text"]:
+        return dict(written=True, existing=True, path=path)
+    if commit and rev != current["rev"]:
+        return dict(error="原文已更新，未写入。请核对最新内容后重新预览")
+    args = ["insert",uid,"--end","--expect-rev",rev,"--md","-"]
+    if not commit:
+        dry = quiet(*args,"--dry-run",markdown=markdown)
+        if dry.get("committed") is not False or dry["path"] != path:
+            return dict(error="Quiet 未能预览追加内容")
+        ticket = secrets.token_urlsafe(32)
+        if len(_previews)>=64:
+            del _previews[next(iter(_previews))]
+        _previews[ticket] = (now+300,project,ident,uid,path,rev,markdown,marker)
+        return dict(ticket=ticket, path=path, markdown=markdown, tail=current["text"][-450:])
+    try:
+        quiet(*args,markdown=markdown)
+        after = quiet("read",uid)
+        if after["path"] == path and marker in after["text"] and rev != after["rev"]:
+            return dict(written=True,path=path)
+    except (OSError,ValueError,subprocess.SubprocessError):
+        pass
+    return dict(error="未能核实写入结果，请重新预览核对原文。相同内容会自动去重")
+
+
+def product_settings(request):
+    """Resolve saved excerpts and user-selected Quiet documents. Never accept paths from the UI."""
+    import tempfile
+    from pathlib import Path
+    key = request["project"]
+    if not re.fullmatch(r"[a-zA-Z0-9-]{1,80}", key):
+        raise ValueError()
+    root = Path.home() / ".config/easyfleet/product"
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    allow = root / (key + ".sources.json")
+    prefs = root / (key + ".json")
+    sources = json.loads(allow.read_text()) if allow.exists() else {}
+    save = request.get("save")
+    settings = save if save is not None else (json.loads(prefs.read_text()) if prefs.exists()
+                                             else dict(notes="", sources=[], model=""))
+    action = request.get("action","")
+    if action and (save is not None or action not in ("browse","preview","targets","prepare","meeting-preview","commit")):
+        raise ValueError()
+    selected = request.get("items",[]) if action=="preview" else settings["sources"]
+    if (not isinstance(selected, list) or len(selected) > 6 or len(set(selected)) != len(selected)
+            or not isinstance(settings["notes"], str) or len(settings["notes"]) > 1000
+            or not isinstance(settings["model"], str) or len(settings["model"]) > 200):
+        raise ValueError()
+    legacy = list(sources)
+    if action or any(i.startswith("q-") for i in selected):
+        catalog = quiet_catalog(sources)
+        if action=="browse":
+            return browse_quiet(request,catalog)
+        if action=="targets":
+            targets = [dict(id=k,path=catalog[k]["note"]) for k in selected
+                       if k in catalog and not catalog[k]["folder"]]
+            return dict(targets=targets)
+        if action in ("prepare","meeting-preview","commit"):
+            return decision_action(request,selected,catalog)
+        sources.update({k:v for k,v in catalog.items() if not v["folder"] and k in selected})
+    if save is not None:
+        if not set(selected).issubset(sources):
+            raise ValueError()
+        with tempfile.NamedTemporaryFile(dir=root, mode="w", delete=False) as tmp:
+            json.dump(settings, tmp)
+        os.replace(tmp.name, prefs)
+    result = []
+    for ident in dict.fromkeys(selected + legacy):
+        if (request.get("activeOnly") or action=="preview") and ident not in selected:
+            continue
+        doc = sources.get(ident, {})
+        row = dict(id=ident, title=doc.get("title", "来源已移除"))
+        result.append(row)
+        if doc and not (doc.get("start") or doc.get("end")):
+            row.update(writable=True, path=doc["note"])
+        if not doc or save is not None:
+            continue
+        try:
+            if doc.get("uid"):
+                read = quiet("read",doc["uid"])
+                if read["path"] != doc["note"]:
+                    raise ValueError()
+                body = read["text"]
+            else:
+                body = subprocess.check_output([str(Path.home()/".local/bin/quiet"), "read", doc["note"]],
+                                               timeout=3, stderr=subprocess.DEVNULL, text=True)
+            if row.get("writable") and not body.strip():
+                row["empty"] = True
+            if row.get("writable") and len(body.strip()) > 2400:
+                body = "（仅引用文末 2400 字）\n" + body.strip()[-2400:]
+                row["partial"] = True
+            if doc.get("start"):
+                body = body.split(doc["start"], 1)[1]
+            if doc.get("end"):
+                if doc["end"] not in body:
+                    raise ValueError()
+                body = body.split(doc["end"], 1)[0]
+            if 0 < len(body.strip()) <= 2600:
+                row["text"] = body.strip()
+                row["revision"] = hashlib.sha256(row["text"].encode()).hexdigest()[:10]
+        except (OSError, IndexError, ValueError, subprocess.SubprocessError):
+            pass
+    return dict(settings=settings, docs=result)
+
+
 def execute(job):
+    if job.get("product") and BASE != "--once":
+        try:
+            return {"product": product_settings(job["product"])}
+        except (OSError, subprocess.SubprocessError):
+            return {"product": dict(error="Quiet 暂不可用，请检查设备连接或重新读取")}
     parts, op = job["parts"], job.get("op", "")
     if not isinstance(parts, list) or not 1 <= len(parts) <= 40 or parts[0] not in ROOTS or any(
             not isinstance(p, str) or not p or p.startswith(".") or "/" in p or "\0" in p for p in parts):

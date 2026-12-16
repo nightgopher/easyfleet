@@ -82,4 +82,63 @@ multica --profile easyfleet runtime profile create --runtime-type pi --display-n
 python3 deploy/build_multica_peer.py "$MULTICA_SERVER_DIR" "$OUTPUT" "$MULTICA_HOST" "$PEER_IP"
 ```
 
+省略最后两个参数时沿用系统网络。使用代理的终端应将 Multica 私网域名加入 NO_PROXY 和 no_proxy。同步更新守护进程和命令行使用的二进制，确认没有运行和排队任务后再重启。用对应 profile 验证 workspace list 和 issue list。升级上游版本时需重新核对补丁。
+
+两个构建都让 easyfleet 工作区的原目录会话使用 Multica 目录锁。同一目录一次执行一个任务，包括只读提问。普通开发在原目录执行，无需另开 Issue。其他工作区沿用上游逻辑。
+
+单会话执行时按 Enter 加入服务端队列。编辑会把待执行消息取回输入框，重新发送后入队。立即补充仅在执行端支持时显示。验收时检查刷新后队列、优先顺序、移除、自动接续和停止本轮。队列操作需同步部署工作台网关与网页。
+
 聊天资源已随仓库提供。需要更新依赖时，在 tools/format 运行 `npm ci --ignore-scripts && node build.cjs`，将两个压缩脚本和许可文件一起发布。已有网关升级时对照 deploy/gateway.py 更新工作台静态文件规则，放行 rich.js、format.min.js、diagram.min.js 和 format.LICENSE.txt。检查 Nginx 配置并重载，验收历史会话中的标题、图表和放大操作。
+
+## 产品 Agent（Pi）
+
+使用单独的 Multica Pi 运行时。执行端需要 Pi、已配置的模型及能在 daemon 的 PATH 中找到的 ~/.local/bin。每台执行设备安装一次，重复更新时只需替换角色和启动器。
+
+```sh
+mkdir -p ~/.local/bin ~/.local/share/easyfleet/product
+install -m 600 agents/product/AGENTS.md ~/.local/share/easyfleet/product/AGENTS.md
+install -m 700 deploy/fleet-product ~/.local/bin/fleet-product
+multica --profile easyfleet runtime profile create --runtime-type pi --command-name fleet-product --display-name 'Fleet Product'
+```
+
+其他设备重名时使用「Fleet Product · 设备别名」。在「智能对话」选项目，点「梳理需求」，核对设备和模型后发送。该入口保留现有草稿。Pi 本身关闭文件和命令工具。工作台按私有项目加载已选的 Quiet 资料及项目补充说明。可设置执行端环境变量 FLEET_PRODUCT_MODEL 作为默认模型，显式选择优先。需要延续决定时重开原会话。请用户确认需求卡后再通过现有交接功能切换到开发工具，发送前检查摘要和目标设备的项目副本。
+
+### 关联 Quiet 项目资料
+
+需要在执行 Mac 安装 quiet CLI 和更新后的目录助手。工作台通过已配对的目录助手读取资料，仅限已登录的私有项目创建者和其在线设备。配置按项目 ID 分开保存在设备用户的 ~/.config/easyfleet/product 目录。无需逐份登记，已有 .sources.json 中的限定段落仍可用，只读摘录不允许直接回写。
+
+在「Agent 配置」选择项目与设备，点「从 Quiet 选择文件夹或文档」。可按名称搜索，目录范围是该设备上 Quiet 已打开的库。勾选文件夹会展开为当下的文档清单（最多 6 份），更大的目录请进入后选取。保存前核对实际摘录。每次讨论重新读取，整篇文档超过 2400 字时仅附末尾 2400 字。资料和问题合计限 16000 字，保留在 Multica 历史并发给模型。取消勾选仅影响后续消息。临时工作区及普通工具不会自动加载。
+
+在产品回复点击「整理决策」，编辑本次决定，明确选择已保存的目标文档。检查文末与待追加 Markdown，再点「确认写入 Quiet」。预览 5 分钟有效，设备助手重启或原文版本变化后需重新预览。写入使用 Quiet CLI 版本检查并读回核对，按项目及内容生成去重标记。关闭预览不会写入。产品 Agent 自身仍无写权限。
+
+## 专家中心和会议服务（Mini）
+
+- 在 `#roles` 新建或配置专家，在 `#agent` 选择专家。Mini 的 Pi 讨论不使用工具，续聊引用最近 20 条消息。配置和对话按用户保存在运行目录的 experts 下，备份时保留该目录。选择设备上的 Pi 或 EasyAgent 会通过 Multica 建立独立会话，沿用对应工具的执行权限。
+- 开启飞书参会的专家共用 easyagent 助手。粘贴邀请后需确认入会。
+
+- 会议记录和旧链接保留在 `#meetings`。从 Multica 同源桥接 POST 到 `/_fleet/dispatch/meetings`。工作台校验登录用户、来源和已配对执行端的所有者，再访问私有 Unix 套接字。仅使用独立的 `easyfleet-meeting` 飞书配置，核对应用 ID 后以 bot 身份调用，不切换默认应用。新机需通过 `lark-cli profile add` 的标准输入交付 App Secret，切勿把密钥放在命令行、仓库或聊天记录。
+- 安装时将 `deploy/meeting_service.py`、`deploy/experts.py`、`deploy/fleet-meeting`、`agents/meeting/AGENTS.md` 连同工作台按原相对位置发布。Mini 的 `~/.local/share/easyfleet/meeting-runtime` 独立安装 `@earendil-works/pi-coding-agent@0.87.1`。其 `agent/models.json` 中的 magpie 提供方使用已有网关的 /v1 端点、openai-completions、环境变量引用 `$EA_API_KEY` 和模型 `ea-easycode/glm-5.3-flash`。确认个人服务已启用 linger，安装 `deploy/easyfleet-meetings.service` 至用户单元目录，执行 `systemctl --user daemon-reload` 和 `systemctl --user enable --now easyfleet-meetings`。工作台和会议服务需同用户运行。
+- 单机器人同时仅参加一场。默认最长 120 分钟，可调整到 240 分钟。重启后按已经返回的会议实例恢复监听，不重发结果未知的入会请求。退会未确认时先在飞书核对，再从详情重试。停止服务前确认已退会。重启打断的模型任务可手动重试。
+- 任务以随机 ID 分目录保存到运行目录的 jobs 下，包含时间、字幕、纪要和追问记录。当前保留在 Mini 本地，未配置自动过期。关闭自动整理后，只有手动整理或追问才会把字幕正文交给 Magpie。时间匹配检查不保证语义正确。工作台打开时提供站内完成提示。Quiet 归档需在线的目录助手和私有项目已关联的可写文档，先预览再确认。运行旧版目录助手的设备须同步升级 deploy/directories.py 以识别 meeting-preview。
+- 验收时使用 `go test -race ./...`、`python3 -B -m unittest discover -s tests -p '*_test.py'`、`node tests/meeting.browser.cjs`。使用合成材料试跑模型，不复用历史会议号。回滚前先退会，停止并禁用会议单元，恢复工作台二进制、web 和目录助手备份，保留已有会议数据。
+
+### 服务位置与独立任务
+
+Quiet 维护一份单独的 Markdown 清单。发布时只导出四个字段，设备按 Multica daemon ID 绑定，禁止根据同名设备自动改绑。先确认目标是工作台登记的独立 Linux 主机。使用下列命令，参数分别为清单路径、已核对的设备 ID 和 Mini 的 SSH 目标。
+
+```sh
+deploy/publish-infrastructure.sh "$QUIET_INVENTORY" "$INFRA_DAEMON_ID" "$MINI_SSH"
+```
+
+清单每行按以下格式填写。地址须为工作台所在私网内已经验证的本机服务地址。示例地址只展示格式。
+
+```md
+- 基础设施主机 = Mini
+- 承载服务 = Magpie, Multica, EasyFleet, Bield
+- 模型列表入口 = http://127.0.0.1:13425/v1/models
+- 调度入口 = http://127.0.0.1:17880
+```
+
+发布脚本原子替换工作台目录下的 infrastructure.json，原 Markdown 留在知识库。登录后的工作台在读取调度策略时取得清单，刷新即可生效。不要写入密钥、账号或私人台账。回退时还原原文件或移走该文件并刷新页面。服务位置面板应显示已核对的主机名，临时工作区查询网关状态时检查推荐设备，项目任务仍以绑定目录为准。
+
+普通消息、专家工具和交接按本轮目标重建环境资料。它们随消息保存在 Multica，可在消息下展开。基础设施主机的本机入口只附加给该主机上的工具。独立任务打开独立草稿，用户发送后才新建临时会话，不复制项目、摘要和源文件。检查时分别从其他设备和服务主机发起仅回答服务归属的测试。

@@ -15,8 +15,8 @@ import (
 
 var addr = "127.0.0.1:17402"
 
-var reads = regexp.MustCompile("^/(tasks/[a-zA-Z0-9-]+/messages|me|workspaces|projects|projects/[a-zA-Z0-9-]+/resources|agents|runtimes|runtimes/[a-zA-Z0-9-]+/models/[a-zA-Z0-9-]+|chat/sessions|chat/sessions/[a-zA-Z0-9-]+/(messages|pending-task))$")
-var writes = regexp.MustCompile("^/(projects|projects/[a-zA-Z0-9-]+/resources|agents|runtimes/[a-zA-Z0-9-]+/models|chat/sessions|chat/sessions/[a-zA-Z0-9-]+/messages|tasks/[a-zA-Z0-9-]+/cancel)$")
+var reads = regexp.MustCompile("^/(tasks/[a-zA-Z0-9-]+/messages|me|workspaces|projects|projects/[a-zA-Z0-9-]+/resources|agents|runtimes|runtimes/[a-zA-Z0-9-]+/models/[a-zA-Z0-9-]+|chat/pending-tasks|chat/sessions|chat/sessions/[a-zA-Z0-9-]+/(messages|pending-task))$")
+var writes = regexp.MustCompile("^/(projects|projects/[a-zA-Z0-9-]+/resources|agents|runtimes/[a-zA-Z0-9-]+/models|chat/sessions|chat/sessions/[a-zA-Z0-9-]+/messages|chat/sessions/[a-zA-Z0-9-]+/queued-tasks/[a-zA-Z0-9-]+/prioritize|tasks/[a-zA-Z0-9-]+/cancel)$")
 var monitor = regexp.MustCompile("^/api/(status|history/[a-zA-Z0-9_.-]+|jobs)$")
 
 func proxy(raw string, fleet bool) http.Handler {

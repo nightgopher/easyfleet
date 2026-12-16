@@ -17,3 +17,7 @@ for(const [entry,outfile,define] of [
   }
 }
 fs.writeFileSync('../../web/format.LICENSE.txt',[...licenses].join('\n').trimEnd()+'\n')
+// Keep the service worker cache key in sync with the exact bundle.
+const hash=require('node:crypto').createHash('sha256').update(fs.readFileSync('../../web/diagram.min.js')).digest('hex')
+const sw='../../web/sw.js'
+fs.writeFileSync(sw,fs.readFileSync(sw,'utf8').replace(/const diagramHash='[a-f0-9]+'/,"const diagramHash='"+hash+"'"))

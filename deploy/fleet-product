@@ -1,0 +1,23 @@
+#!/bin/sh
+# Dedicated Pi runtime. Preserve Multica's model selection and session identity.
+set -eu
+role="$HOME/.local/share/easyfleet/product/AGENTS.md"
+test -r "$role" || exit 1
+explicit=false
+for arg do
+  case "$arg" in --model|--model=*) explicit=true;; esac
+done
+if [ "$explicit" = false ] && [ -n "${FLEET_PRODUCT_MODEL:-}" ]; then
+  set -- --model "$FLEET_PRODUCT_MODEL" "$@"
+fi
+# Local Magpie runs on loopback. Pi may proxy even loopback under launchd.
+# Restrict this change to the dedicated process with an explicit Magpie model.
+prev=''
+for arg do
+  case "$prev:$arg" in
+    --model:magpie/*|*:--model=magpie/*)
+      unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy ;;
+  esac
+  prev=$arg
+done
+exec pi --no-tools --no-extensions --no-skills --no-context-files --no-prompt-templates --no-themes --append-system-prompt "$role" "$@"

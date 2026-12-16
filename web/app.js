@@ -31,18 +31,22 @@ function box(d){
  return '<button class="box" data-device="'+esc(d.ID)+'"><div class="title"><span class="tile">'+icon(kind(d))+dot(d.Online)+'</span><div><b class="truncate">'+esc(d.Name)+'</b><small>'+esc(os(d))+' · '+(d.Online?'在线':'离线')+(d.Self?' · 主机':'')+dispatch.badge(d)+'</small></div>'+icon('chevron-right')+'</div>'+meters(d)+'</button>'
 }
 function rail(){
- const open=$('aside details')?.open
+ const open=$('aside details:not(.allDevices)')?.open,all=$('.allDevices')?.open
  $('#sync').innerHTML=offline?'<i class="dot bad"></i>待同步':dot(true)+clock(snap.GeneratedAt)+' 更新'
- $('#rail').innerHTML='<div class="railhead"><strong>设备状态</strong><span>'+online().length+' / '+devices.length+' 在线</span><button data-refresh aria-label="刷新指标">'+icon('refresh-cw')+'</button></div><div class="railbody"><div id="runContext"></div>'+(offline?'<p class="warning">数据连接中断，请刷新</p>':online().map(box).join(''))+(devices.some(d=>!d.Online)?'<details '+(open===false?'':'open')+'><summary>离线设备 · '+(devices.length-online().length)+'</summary>'+devices.filter(d=>!d.Online).map(d=>'<button class="off" data-device="'+esc(d.ID)+'">'+icon(kind(d))+'<span class="truncate">'+esc(d.Name)+'</span>'+dot(false)+'</button>').join('')+'</details>':'')+'<a href="/bield" target="_blank" rel="noopener noreferrer">'+icon('panels-top-left')+'打开 Bield 看板 '+icon('external-link')+'</a></div>'
+ const context=page==='agent'&&dispatch.enabled
+ $('#rail').innerHTML='<div class="railhead"><strong>'+(context?'执行详情':'设备状态')+'</strong><span>'+online().length+' / '+devices.length+' 在线</span><button data-refresh aria-label="刷新指标">'+icon('refresh-cw')+'</button></div><div class="railbody"><div id="runContext"></div>'+(context?'<details class="allDevices" '+(all?'open':'')+'><summary>查看全部设备</summary>':'')+(offline?'<p class="warning">数据连接中断，请刷新</p>':online().map(box).join(''))+(devices.some(d=>!d.Online)?'<details '+(open===false?'':'open')+'><summary>离线设备 · '+(devices.length-online().length)+'</summary>'+devices.filter(d=>!d.Online).map(d=>'<button class="off" data-device="'+esc(d.ID)+'">'+icon(kind(d))+'<span class="truncate">'+esc(d.Name)+'</span>'+dot(false)+'</button>').join('')+'</details>':'')+'<a href="/bield" target="_blank" rel="noopener noreferrer">'+icon('panels-top-left')+'打开 Bield 看板 '+icon('external-link')+'</a>'+(context?'</details>':'')+'</div>'
  dispatch.renderContext()
 }
 function sidebar(){
+ document.body.dataset.dispatch=String(dispatch.enabled)
  if(dispatch.enabled){
    $('.profile small').textContent='Multica · 私有空间'
    $('#fresh').innerHTML=icon('plus')+('新对话')
    $('.cap').textContent='项目对话'
  }
- $('#nav').innerHTML=Object.entries(pages).filter(([k])=>!dispatch.enabled||k!=='chat').map(([k,[n,i]])=>'<button class="'+((page===k||page==='chat'&&k==='tasks')?'active':'')+'" data-go="'+k+'">'+icon(i)+n+(k==='devices'?'<em>'+devices.length+'</em>':'')+'</button>').join('')
+ const navHTML=Object.entries(pages).filter(([k])=>k!=='meetings'&&k!=='tasks'&&(!dispatch.enabled||k!=='chat')).map(([k,[n,i]])=>'<button class="'+((page===k||page==='meetings'&&k==='agent'||page==='chat'&&k==='tasks')?'active':'')+'" data-go="'+k+'" title="'+esc(n)+'" aria-label="'+esc(n)+'">'+icon(i)+'<span>'+esc(n)+'</span>'+(k==='devices'?'<em>'+devices.length+'</em>':'')+'</button>').join('')
+ const nav=$('#nav')
+ if(nav._html!==navHTML){nav.innerHTML=navHTML;nav._html=navHTML}
  if(dispatch.enabled)return dispatch.history()
  const recent=new Map()
  for(const j of jobs){let q=recent.get(j.Thread)||j.Question;recent.delete(j.Thread);recent.set(j.Thread,q)}
@@ -105,17 +109,18 @@ function paintQuota(){
      if(!card.Windows.length){missing.push(label);continue}
      const updated=card.ReadAt?date(card.ReadAt)+' 更新':''
      const old=card.ReadAt&&Date.now()-Date.parse(card.ReadAt)>900000
-     body+='<div class="quotaGroup"><div><strong>'+label+'</strong><small>'+(old?'旧数据 · ':'')+updated+'</small></div><div class="quotaPeriods">'+card.Windows.map((w,i)=>{
+     body+='<div class="quotaGroup"><div><strong>'+label+(old?' · 旧数据':'')+'</strong><small>'+updated+'</small></div><div class="quotaPeriods">'+card.Windows.map((w,i)=>{
        const expired=w.Reset&&Date.parse(w.Reset)<=Date.now()
        const pct=w.Remaining
-       const title=esc(w.Label)+(w.Label==='用量周期'?' '+(i+1):'')
-       return '<div class="quotaPeriod"><div>'+title+'<b class="'+(pct<=15?'warning':'')+'">'+(expired?'—':pct+'%')+'</b></div><progress aria-label="'+label+' '+title+' 剩余" max="100" value="'+(expired?0:pct)+'"></progress><small>'+(expired?'等待新周期数据':w.Reset?date(w.Reset)+' 重置':'重置时间未知')+'</small></div>'
+       const title=w.Label==='用量周期'?'周期未标明':esc(w.Label)
+       return '<div class="quotaPeriod"><div>'+title+'<b class="'+(pct<=15?'warning':'')+'">'+(expired?'—':pct+'%')+'</b></div><progress aria-label="'+label+' '+title+' 剩余" max="100" value="'+(expired?0:pct)+'"></progress><small>'+(expired?'等待新周期数据':w.Reset?date(w.Reset)+' 重置':'未提供重置时间')+'</small></div>'
      }).join('')+'</div></div>'
    }
    if(!seen.has('Codex'))missing.unshift('Codex')
    if(missing.length)body+='<small class="quotaMissing">'+missing.join('、')+' 暂无额度数据</small>'
  }
- node.innerHTML='<div class="quotaHead"><strong>Magpie</strong><small>'+text+'</small><button data-quota aria-label="刷新额度" '+(quotaPending?'disabled':'')+'>'+icon('refresh-cw')+'</button></div>'+body
+ node.classList.toggle('expanded',quotaOpen)
+ node.innerHTML='<div class="quotaHead"><strong>Magpie</strong><small>'+text+'</small><button data-expandquota aria-expanded="'+quotaOpen+'">'+(quotaOpen?'收起':'详情')+'</button><button data-quota aria-label="刷新额度" '+(quotaPending?'disabled':'')+'>'+icon('refresh-cw')+'</button></div>'+body
 }
 async function loadQuota(force=false){
  if(quotaPending||(!force&&Date.now()<quotaNext)){paintQuota();return}
@@ -124,8 +129,22 @@ async function loadQuota(force=false){
  catch{quotaData=quotaData?{...quotaData,stale:true}:null}
  finally{quotaPending=false;quotaNext=Date.now()+60000;paintQuota()}
 }
+let quotaOpen=false
 function overview(){
- view.innerHTML='<div class="section"><div><h1>设备概览</h1><p>'+online().length+' 台在线 · '+(devices.length-online().length)+' 台离线</p></div><button class="primary" data-prompt="0">'+icon('scan-line')+'分析设备指标</button></div><section id="quota" aria-label="Magpie 额度"></section><div class="grid">'+online().map(box).join('')+'</div><div class="section"><h2>待关注 · '+alerts().length+'</h2></div><div class="list">'+(alerts().map(a=>'<button class="item" data-device="'+esc(a.DeviceID)+'"><span class="warning">'+icon('triangle-alert')+'</span><div>'+alertText(a)+'</div>'+icon('chevron-right')+'</button>').join('')||'<p>暂无提醒</p>')+'</div><div class="section"><h2>历史诊断</h2><button data-go="tasks">全部 '+icon('arrow-up-right')+'</button></div>'+rows(jobs.slice(-3).reverse())
+ const warnings=alerts().map(a=>({key:a.DeviceID,label:alertText(a)}))
+ for(const d of online()){
+   const disk=d.Metrics?.Disk
+   if(disk?.Total&&disk.Used/disk.Total>=.85&&!warnings.some(w=>w.key===d.ID&&w.label.includes('磁盘')))
+     warnings.push({key:d.ID,label:esc(d.Name)+' 磁盘已用 '+Math.round(100*disk.Used/disk.Total)+'%，剩余 '+gb(disk.Total-disk.Used)})
+ }
+ view.innerHTML='<div class="board"><div class="section"><h1>工作概览</h1><button class="primary" data-prompt="0">'+icon('scan-line')+'分析设备指标</button></div>'+
+   '<div id="stats" data-warnings="'+warnings.length+'"></div>'+
+   warnings.map(w=>'<button class="notice" data-device="'+esc(w.key)+'">'+icon('triangle-alert')+'<span>'+w.label+'</span>'+icon('chevron-right')+'</button>').join('')+
+   (dispatch.enabled?'<section id="workNow"></section><div class="section"><h2>最近项目</h2><button data-go="projects">全部项目 '+icon('chevron-right')+'</button></div><div id="workProjects"></div>':'')+
+   '<section id="quota" aria-label="Magpie 额度"></section>'+
+   '<div class="section"><h2>设备概览</h2><button data-go="devices">全部设备 '+icon('chevron-right')+'</button></div>'+
+   '<div class="deviceRows">'+(online().map(d=>'<button data-device="'+esc(d.ID)+'">'+icon(kind(d))+'<span>'+esc(d.Name)+'</span><small>'+esc(os(d))+dispatch.badge(d)+'</small>'+meters(d)+icon('chevron-right')+'</button>').join('')||'<p>暂无在线设备</p>')+'</div></div>'
+ if(dispatch.enabled)dispatch.dashboard()
  loadQuota()
 }
 function plot(label,ps){
@@ -148,8 +167,11 @@ function charts(){if($('#history'))$('#history').innerHTML=chart?(plot('CPU',cha
 async function getHistory(k){let h=await api('history/'+encodeURIComponent(k)).catch(()=>({}));if(k===chartID){chart=h;charts()}}
 function display(){
  view.className=''
+ if(page==='agent'&&id.startsWith('expert-'))return dispatch.expertChat(id.slice(7))
  if(page==='agent')return dispatch.open(id)
  if(page==='projects')return dispatch.projectPage()
+ if(page==='meetings')return dispatch.meetingPage(id)
+ if(page==='roles')return dispatch.expertCenter(id)
  if(page==='chat')archive()
  else if(page==='tasks')taskpage()
  else if(offline)view.innerHTML='<button data-refresh>数据暂时不可用，点击重试</button>'
@@ -161,6 +183,10 @@ let focusRun=''
 function route(){
  const a=location.hash.slice(1).split('/')
  window.fleetMobile?.closeSheet();dispatch.leave();page=Object.hasOwn(pages,a[0])?a[0]:dispatch.enabled?'agent':'overview';id=a[1]||''
+ document.body.dataset.page=page
+ document.body.toggleAttribute('data-rail-hidden',page!=='agent'||hideContext)
+ if(page==='overview'&&dispatch.enabled)dispatch.syncWork()
+ railLabel()
  document.title='EasyFleet · '+pages[page][0];$('#heading').textContent=pages[page][0]
  close();filter='';chartID='';rail();sidebar()
  display()
@@ -172,13 +198,55 @@ async function refresh(){
  if(reading)return;reading=true
  try{snap=await api('status');devices=snap.Devices;offline=false}catch{offline=true;devices=[];snap=null}
  reading=false;rail();sidebar()
- if(!page||['agent','projects','chat'].includes(page))return
+ if(!page||['agent','projects','chat','roles','meetings'].includes(page))return
  display()
  if(chartID)getHistory(chartID)
 }
 
 async function loadJobs(){jobs=await api('jobs')}
-$('#menu').onclick=()=>document.body.classList.toggle('left')
+const drawer=matchMedia('(max-width:720px)')
+const account=$('#account'),navToggle=$('#navToggle'),menu=$('#menu')
+function navPreference(key,value){
+ try{
+   if(value===undefined)return localStorage.getItem('easyfleet.'+key)==='true'
+   localStorage.setItem('easyfleet.'+key,String(value))
+ }catch{return false}
+}
+function expandNav(expanded){
+ $('#sidebar').toggleAttribute('data-compact',!expanded)
+ navToggle.setAttribute('aria-expanded',String(expanded))
+ navToggle.title=expanded?'收起顶部导航':'展开顶部导航'
+ navToggle.setAttribute('aria-label',navToggle.title)
+}
+navToggle.innerHTML=icon('chevron-down')
+expandNav(navPreference('expandedNav'))
+navToggle.onclick=()=>{
+ const expand=$('#sidebar').hasAttribute('data-compact')
+ expandNav(expand)
+ navPreference('expandedNav',expand)
+}
+function navVisibility(hidden){
+ document.body.toggleAttribute('data-nav-hidden',hidden)
+ menu.title=drawer.matches?'打开导航':hidden?'显示左侧栏':'隐藏左侧栏'
+ menu.setAttribute('aria-label',menu.title)
+ menu.setAttribute('aria-controls','sidebar')
+}
+navVisibility(navPreference('hideNav'))
+drawer.addEventListener('change',()=>{
+ document.body.classList.remove('left')
+ navVisibility(document.body.hasAttribute('data-nav-hidden'))
+})
+menu.onclick=()=>{
+ if(drawer.matches)return document.body.classList.toggle('left')
+ const hide=!document.body.hasAttribute('data-nav-hidden')
+ navVisibility(hide)
+ navPreference('hideNav',hide)
+}
+document.addEventListener('click',e=>{
+ if(!account.contains(e.target)||e.target.closest('[data-go]'))account.open=false
+})
+$('#sessionSearch').title='搜索对话、项目或设备（⌘K / Ctrl+K）'
+let hideContext=false
 const desktopRail=matchMedia('(min-width:1001px)')
 function railLabel(){
  const collapsed=document.body.hasAttribute('data-rail-hidden')
@@ -186,7 +254,7 @@ function railLabel(){
  $('#side').setAttribute('aria-label',$('#side').title)
 }
 $('#side').onclick=()=>{
- if(desktopRail.matches)document.body.toggleAttribute('data-rail-hidden')
+ if(desktopRail.matches){const collapsed=document.body.toggleAttribute('data-rail-hidden');if(page==='agent')hideContext=collapsed}
  else document.body.classList.toggle('right')
  railLabel()
 }
@@ -194,7 +262,22 @@ desktopRail.addEventListener('change',railLabel)
 railLabel()
 $('#menu').innerHTML=icon('menu');$('#side').innerHTML=icon('panel-right');$('#fresh').innerHTML=icon('plus')+'新对话'
 $('#shade').onclick=close
-document.onkeydown=e=>{if(e.key==='Escape')close()}
+document.addEventListener('keydown',e=>{
+ if(e.isComposing||e.defaultPrevented||document.querySelector('dialog[open]'))return
+ const search=$('#sessionSearch')
+ if(e.key==='Escape'){
+   if(account.open){account.open=false;account.querySelector('summary').focus();return}
+   if(e.target===search&&search.value)return
+   close()
+ }
+ if(dispatch.enabled&&(e.metaKey||e.ctrlKey)&&!e.shiftKey&&!e.altKey&&e.key.toLowerCase()==='k'){
+   e.preventDefault()
+   account.open=false
+   if(drawer.matches){close();document.body.classList.add('left')}
+   else if(document.body.hasAttribute('data-nav-hidden'))menu.click()
+   search.focus();search.select()
+ }
+})
 document.onclick=e=>{
  let btn=e.target.closest('button');if(!btn)return
  let a=btn.dataset
@@ -206,9 +289,23 @@ document.onclick=e=>{
  if('run'in a){focusRun=a.run;go('chat',jobs.find(j=>j.ID===a.run).Thread)}
  if('ask'in a)inspect(devices.filter(d=>d.ID===a.ask))
  if('prompt'in a)inspect(devices)
+ if('expandquota'in a){quotaOpen=!quotaOpen;paintQuota();$('[data-expandquota]')?.focus()}
+ if('syncwork'in a)dispatch.syncWork()
  if('quota'in a)loadQuota(true)
  if('refresh'in a)refresh()
 }
+const themeModes=['跟随系统','浅色','深色'],systemDark=matchMedia('(prefers-color-scheme:dark)')
+let themeMode=0
+try{themeMode=Number(localStorage.getItem('fleet.appearance'))||0}catch{}
+function applyTheme(){
+ const dark=themeMode===2||(!themeMode&&systemDark.matches)
+ document.documentElement.dataset.theme=dark?'dark':'light'
+ $('#theme').textContent=themeModes[themeMode]
+ $('#theme').title='外观 · '+themeModes[themeMode]+'，点击切到'+themeModes[(themeMode+1)%3]
+ $('meta[name=theme-color]').content=dark?'#15201f':'#ffffff'
+}
+$('#theme').onclick=()=>{themeMode=(themeMode+1)%3;applyTheme();try{localStorage.setItem('fleet.appearance',themeMode)}catch{}}
+systemDark.addEventListener('change',applyTheme);applyTheme()
 window.onhashchange=route
 async function boot(){await Promise.all([dispatch.init(),refresh(),loadJobs().catch(()=>{})]);route();$('#launch')?.remove();document.body.removeAttribute('data-starting');setInterval(refresh,15000)}
 boot()
