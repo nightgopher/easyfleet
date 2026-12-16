@@ -1,0 +1,38 @@
+package agent
+
+import (
+	"bytes"
+	"os"
+	"strings"
+	"testing"
+)
+
+func TestFleetNativeInputs(t *testing.T) {
+	p := t.TempDir() + "/x"
+	if err := os.WriteFile(p, []byte("GIF89a"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	paths := []string{p, p}
+	var b bytes.Buffer
+	if err := fleetClaudeInput(&b, "turn", paths, "prompt", "second"); err != nil || !strings.Contains(b.String(), `"uuid":"turn"`) || strings.Count(b.String(), `"media_type":"image/gif"`) != 2 || !strings.Contains(b.String(), "second") {
+		t.Fatal(err, b.String())
+	}
+	cmd, err := fleetPiPrompt("hello", paths)
+	if err != nil || len(cmd["images"].([]any)) != 2 || cmd["images"].([]any)[0].(map[string]string)["data"] != "R0lGODlh" {
+		t.Fatal(err, cmd)
+	}
+	if _, err = fleetPiPrompt("hello", []string{p + "missing"}); err == nil {
+		t.Fatal("missing image")
+	}
+}
+func TestFleetPiLoopback(t *testing.T) {
+	env := fleetPiEnv([]string{"NO_PROXY=.internal", "HTTPS_PROXY=test", "MULTICA_TASK_ID=test"})
+	if id, _ := lastAgentEnvValue(env, "MULTICA_TASK_ID"); id != "test" {
+		t.Fatal("lost task context")
+	}
+	for _, key := range []string{"NO_PROXY", "no_proxy"} {
+		if value, _ := lastAgentEnvValue(env, key); !strings.Contains(value, "127.0.0.1") || !strings.Contains(value, ".internal") {
+			t.Fatal(key, value)
+		}
+	}
+}

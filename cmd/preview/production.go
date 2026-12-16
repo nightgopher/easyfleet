@@ -300,6 +300,10 @@ func production(mc http.Handler) http.Handler {
 					meetings(w, r, mc)
 					return
 				}
+				if post && sub == "/knowledge" {
+					knowledge(w, r, mc)
+					return
+				}
 				if post && sub == "/product" {
 					pool.product(w, r, mc)
 					return

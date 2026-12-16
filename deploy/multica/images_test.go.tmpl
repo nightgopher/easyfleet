@@ -26,7 +26,7 @@ func TestFleetImages(t *testing.T) {
 	c := NewClient(server.URL)
 	dir := t.TempDir()
 	task := Task{ID: "test", AuthToken: "mat_fixture", WorkspaceSlug: "easyfleet", ChatSessionID: "c", ChatMessageAttachments: []ChatAttachmentMeta{{ID: "a", ContentType: "image/png", Filename: "../../unsafe.png"}, {ID: "b", ContentType: "text/plain"}, {ID: "c", ContentType: "image/png"}}}
-	if _, err := c.fleetImages(context.Background(), &task, "claude", dir); err != nil || n != 0 {
+	if _, err := c.fleetImages(context.Background(), &task, "unknown", dir); err != nil || n != 0 {
 		t.Fatal("scope")
 	}
 	paths, err := c.fleetImages(context.Background(), &task, "codex", dir)

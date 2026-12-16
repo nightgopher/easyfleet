@@ -109,7 +109,7 @@ func TestFleetChatLock(t *testing.T) {
         if body.count(token) != 1:
             raise SystemExit('Unexpected upstream code in '+name)
         overlay(name,body.replace(token,token+'\n'+code))
-    # Deliver original images directly to the Codex app-server, including on resume.
+    # Deliver original images directly to supported runtimes, including on resume.
     def patch(name, edits, package=source):
         body = (package/name).read_text()
         for before, after in edits:
@@ -124,7 +124,14 @@ func TestFleetChatLock(t *testing.T) {
     start='prompt, skillInvocation := buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)'
     opts='execOpts := agent.ExecOptions{'
     patch('daemon.go',[
-        (start,'''fleetImages, imageErr := d.client.fleetImages(ctx, &task, provider, taskTempDir)
+        (start,'''imageProvider:=provider
+        if usesCustomProfileCommand && (provider=="pi" || provider=="claude") {
+            switch filepath.Base(entry.Path) {
+            case "pi","fleet-product","easyagent-multica","claude":
+            default: imageProvider=""
+            }
+        }
+        fleetImages, imageErr := d.client.fleetImages(ctx, &task, imageProvider, taskTempDir)
         if imageErr!=nil {return TaskResult{},imageErr}
         '''+start),
         (opts,opts+'\nFleetImages: fleetImages,'),
@@ -139,11 +146,23 @@ func TestFleetChatLock(t *testing.T) {
             fleetInput = append(fleetInput,map[string]any{"type":"localImage","path":path})
         }
         '''+marker)],agent)
+    for name in ('agent_images.go','agent_images_test.go'):
+        overlay(name,(templates/(name+'.tmpl')).read_text())
+        replacements[str(agent/name)] = replacements.pop(str(source/name))
+    patch('claude.go',[('writeClaudeInput(proc.inputWriter, turn.commandUUID, blocks...)',
+        'fleetClaudeInput(proc.inputWriter, turn.commandUUID, opts.FleetImages, blocks...)')],agent)
+    rpc='rpcMode := label == "pi" && opts.EnableTaskSupplement'
+    patch('pi.go',[
+        ('cmd.Env = buildEnv(b.cfg.Env)', 'cmd.Env = buildEnv(b.cfg.Env)\nif label=="pi" && len(opts.FleetImages)>0 {cmd.Env=fleetPiEnv(cmd.Env)}'),
+        (rpc,'if label=="pi" && len(opts.FleetImages)>0 { opts.EnableTaskSupplement=true }\n'+rpc),
+        ('err = supplements.write(processCtx, map[string]string{"id": "initial-prompt", "type": "prompt", "message": prompt})',
+         'var command map[string]any; command,err=fleetPiPrompt(prompt,opts.FleetImages);if err==nil{err=supplements.write(processCtx,command)}'),
+    ],agent)
     manifest = directory / 'overlay.json'
     manifest.write_text(json.dumps({'Replace':replacements}))
     def run(*args):
         subprocess.run(args,cwd=server,check=True)
-    run('go','test','-overlay',manifest,'-run','TestFleet|Test.*LocalDirectoryLock|Test.*APITransport','./internal/daemon','./internal/cli')
+    run('go','test','-overlay',manifest,'-run','TestFleet|Test.*LocalDirectoryLock|Test.*APITransport','./internal/daemon','./internal/cli','./pkg/agent')
     flags = '-s -w -X main.version=0.15.1 -X main.commit='+revision[:9]+'-fleet -X main.buildCommit='+revision
     import os
     env=dict(os.environ)

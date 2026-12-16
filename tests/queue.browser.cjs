@@ -13,6 +13,7 @@ const path=require('node:path')
  const agents=rs.map(r=>({id:'ag'+r.id,model:'example',workspace_id:'w',runtime_id:r.id,permission_mode:'private',owner_id:'u'}))
  const chats=[{id:'a',agent_id:'ag0',workspace_id:'w',creator_id:'u',title:'跨设备验收',status:'active',project_id:'pr'}]
  let downloads=0
+ let library={docs:[],version:0}
  const uploads=[]
  let queue=[],active=true,cap=true,conflict=false,seq=0
  p.on('pageerror',e=>errors.push(String(e)))
@@ -21,7 +22,13 @@ const path=require('node:path')
   if(url.hostname!=='preview.test')return route.abort()
   if(!x.startsWith('/dispatch/')&&!x.startsWith('/api/'))return route.fulfill({path:path.join(__dirname,'../web',x==='/'?'index.html':x)})
   const body=req.postDataJSON()
-  let value=({'/api/status':{Devices:[]},'/api/jobs':[], '/dispatch/me':{id:'u'},'/dispatch/workspaces':[{slug:'easyfleet',id:'w'}],'/dispatch/runtimes':rs,'/dispatch/agents':agents,'/dispatch/chat/sessions':chats,'/dispatch/projects':{projects:[{title:'测试工程',visibility:'private',workspace_id:'w',id:'pr'}]},'/dispatch/projects/pr/resources':{resources:rs.slice(0,3).map(r=>({resource_type:'local_directory',resource_ref:{daemon_id:r.daemon_id,local_path:'/home/'+r.daemon_id+'/Projects/test'}}))},'/dispatch/routing':{hosts:{Mini:{os:'linux',bound:false},Mac:{os:'mac',bound:false},Alice:{os:'mac',bound:true}},terms:[]},'/dispatch/threads':links})[x]||{}
+  let value=({'/api/status':{Devices:[]},'/api/jobs':[], '/dispatch/me':{id:'u'},'/dispatch/workspaces':[{slug:'easyfleet',id:'w'}],'/dispatch/runtimes':rs,'/dispatch/agents':agents,'/dispatch/chat/sessions':chats,'/dispatch/projects':{projects:[{title:'测试工程',creator_id:'u',visibility:'private',workspace_id:'w',id:'pr'}]},'/dispatch/projects/pr/resources':{resources:rs.slice(0,3).map(r=>({resource_type:'local_directory',resource_ref:{daemon_id:r.daemon_id,local_path:'/home/'+r.daemon_id+'/Projects/test'}}))},'/dispatch/routing':{hosts:{Mini:{os:'linux',bound:false},Mac:{os:'mac',bound:false},Alice:{os:'mac',bound:true}},terms:[]},'/dispatch/threads':links})[x]||{}
+  if(x.endsWith('/knowledge')){
+   assert.equal(body.project,'pr')
+   if(body.save)library={docs:body.save.docs,version:library.version+1}
+   value=library
+  }
+  if(x.endsWith('/product'))value={product:body.action==='browse'?{rows:[{name:'方案',id:'one'}],total:1}:{docs:[{id:'one',title:'方案',text:'测试参考内容',revision:'rev1'}]}}
   if(x.endsWith('/a/upload')){
    uploads.push(body);value={id:'img'+uploads.length}
   }
@@ -57,10 +64,20 @@ const path=require('node:path')
  await p.goto('https://preview.test/#agent/a')
  await p.waitForSelector('#stopTurn')
  await p.keyboard.press('Enter')
+ await click('#citeKnowledge')
+ await click('[data-mode]')
+ await click('[data-pick]')
+ await click('.quietRows input')
+ await click('.quietDialog:last-of-type .primary')
+ await click('.libraryPane .primary')
+ await p.check('.libraryPane input[name=source]:not(:checked)')
+ await click('.libraryPane .primary')
  await fill('第一条');await p.press('#prompt','Enter')
  await p.waitForSelector('[data-queued=q1]')
+ assert.match(sent[0].content,/测试参考内容/)
  await fill('第二条');await click('#submitTask')
  await p.waitForSelector('[data-queued=q2]')
+ assert.doesNotMatch(sent[1].content,/测试参考内容/)
  assert(active)
  await p.reload()
  await click('[data-queued=q2] [data-queue-op=first]')

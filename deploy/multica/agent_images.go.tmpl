@@ -1,0 +1,83 @@
+package agent
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+)
+
+func fleetImageBlocks(paths []string, claude bool) ([]any, error) {
+	var result []any
+	for _, path := range paths {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		mime := http.DetectContentType(data)
+		encoded := base64.StdEncoding.EncodeToString(data)
+		if claude {
+			if len(data) > 5<<20 {
+				return nil, fmt.Errorf("Claude Code 单张图片请控制在 5 MB 以内")
+			}
+			result = append(result, map[string]any{"type": "image", "source": map[string]string{"type": "base64", "media_type": mime, "data": encoded}})
+		} else {
+			result = append(result, map[string]string{"type": "image", "mimeType": mime, "data": encoded})
+		}
+	}
+	return result, nil
+}
+
+func fleetClaudeInput(w io.Writer, id string, paths []string, prompts ...string) error {
+	if len(paths) == 0 {
+		return writeClaudeInput(w, id, prompts...)
+	}
+	frame, err := buildClaudeInput(id, prompts...)
+	if err != nil {
+		return err
+	}
+	var payload map[string]any
+	if err = json.Unmarshal(frame, &payload); err != nil {
+		return err
+	}
+	msg, ok := payload["message"].(map[string]any)
+	content, valid := msg["content"].([]any)
+	if !ok || !valid {
+		return fmt.Errorf("unexpected Claude input")
+	}
+	images, err := fleetImageBlocks(paths, true)
+	if err != nil {
+		return err
+	}
+	msg["content"] = append(content, images...)
+	return json.NewEncoder(w).Encode(payload)
+}
+
+func fleetPiPrompt(prompt string, paths []string) (map[string]any, error) {
+	cmd := map[string]any{"id": "initial-prompt", "type": "prompt", "message": prompt}
+	if len(paths) > 0 {
+		images, err := fleetImageBlocks(paths, false)
+		if err != nil {
+			return nil, err
+		}
+		cmd["images"] = images
+	}
+	return cmd, nil
+}
+
+// Pi can inherit separate upper- and lower-case proxy settings from launchd.
+// Keep existing routes, but contact local model gateways directly.
+func fleetPiEnv(env []string) []string {
+	const local = "127.0.0.1,localhost,::1,[::1]"
+	upper, _ := lastAgentEnvValue(env, "NO_PROXY")
+	lower, _ := lastAgentEnvValue(env, "no_proxy")
+	if upper == "" {
+		upper = lower
+	}
+	if lower == "" {
+		lower = upper
+	}
+	return append(env, "NO_PROXY="+local+","+upper, "no_proxy="+local+","+lower)
+}

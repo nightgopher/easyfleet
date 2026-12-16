@@ -377,3 +377,10 @@ main>header,.railhead{height:58px}
 .photoZoom img{display:block;max-width:95vw;max-height:94dvh}
 .photoZoom button{position:fixed;top:16px;right:16px;border-radius:50%;background:white;color:#123;width:40px;height:40px;font-size:24px}
 @media(max-width:390px){#view #compose .controlbar{gap:3px}#view #compose #steerTurn{padding:2px}#view #compose #submitTask.enqueue{padding-inline:6px}}
+#citeKnowledge{flex:none;color:var(--accent);background:var(--wash);border:1px solid var(--line);border-radius:9px;padding:6px 8px;font-size:13px}
+.libraryPane{min-width:0}
+.libraryPane .roleSource[hidden],#citeKnowledge[hidden]{display:none}
+.libraryPane .roleActions{flex-wrap:wrap}
+.libraryPane input[type=search],.libraryPane select{max-width:100%}
+.libraryPane pre{overflow-wrap:anywhere;white-space:pre-wrap}
+@media(max-width:600px){#citeKnowledge{min-height:40px}#projectKnowledge{padding-inline:5px}}

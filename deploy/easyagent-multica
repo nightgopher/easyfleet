@@ -45,7 +45,7 @@ def settings():
     return env, dict(provider=provider, id=mid, name=mid)
 
 
-def run(prompt, env):
+def run(prompt, env, images=None):
     path = option("--session")
     if not path or not prompt.strip() or option("--model") not in ("", env["EA_MODEL"]):
         raise ValueError()
@@ -62,10 +62,12 @@ def run(prompt, env):
         raise ValueError()
     if sessions:
         cmd.extend(["-session", sessions[0].parent.name])
+    if images:
+        cmd[0] = str(HOME / ".local/bin/easyagent-fleet-images")
     emit("agent_start")
     emit("turn_start")
     result = subprocess.run(cmd + ["-prompt", prompt], env=env, cwd=root,
-                            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                            input=json.dumps(images).encode() if images else b"", stdout=subprocess.PIPE,
                             stderr=subprocess.DEVNULL, timeout=320, check=True)
     answer = result.stdout.decode().strip()
     if not answer:
@@ -104,7 +106,7 @@ def main():
         emit("response", id=req.get("id"), command=action,
              success=action in data or action == "prompt", data=data.get(action, {}))
         if action == "prompt":
-            return run(req["message"], env)
+            return run(req["message"], env, req.get("images"))
 
 
 if __name__ == "__main__":

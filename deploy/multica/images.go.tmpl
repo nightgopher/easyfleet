@@ -17,7 +17,7 @@ var fleetImageID = regexp.MustCompile("^[a-zA-Z0-9-]+$")
 // Only use the claim's attachment metadata and task credential, never user text
 // or the daemon's PAT. The caller already owns and cleans the task temp dir.
 func (c *Client) fleetImages(ctx context.Context, task *Task, provider, dir string) ([]string, error) {
-	if provider != "codex" || task.WorkspaceSlug != "easyfleet" || task.ChatSessionID == "" || len(task.ChatMessageAttachments) == 0 {
+	if (provider != "codex" && provider != "claude" && provider != "pi") || task.WorkspaceSlug != "easyfleet" || task.ChatSessionID == "" || len(task.ChatMessageAttachments) == 0 {
 		return nil, nil
 	}
 	var images []string

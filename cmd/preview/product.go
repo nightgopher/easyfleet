@@ -35,10 +35,25 @@ func (pool directoryPool) product(w http.ResponseWriter, r *http.Request, mc htt
 		w.WriteHeader(400)
 		return
 	}
+	_, code := privateOwner(mc, r, req.Project)
+	if code != 200 {
+		w.WriteHeader(code)
+		return
+	}
+	b := pool[folderTarget(req.Daemon)]
+	if b == nil || !mayBrowse(mc, r, req.Daemon) {
+		w.WriteHeader(403)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	defer cancel()
+	b.dispatchJob(w, &directoryJob{Product: &req, ctx: ctx})
+}
+
+func privateOwner(mc http.Handler, r *http.Request, project string) (string, int) {
 	var me struct{ ID string }
 	if status := lookup(mc, r, "me", "", &me); status != 200 {
-		w.WriteHeader(status)
-		return
+		return "", status
 	}
 	var data struct {
 		Projects []struct {
@@ -47,22 +62,17 @@ func (pool directoryPool) product(w http.ResponseWriter, r *http.Request, mc htt
 		}
 	}
 	if status := lookup(mc, r, "projects", "", &data); status != 200 {
-		w.WriteHeader(status)
-		return
+		return "", status
 	}
 	allowed := false
 	for _, p := range data.Projects {
-		if p.ID == req.Project && me.ID != "" && p.Creator == me.ID && p.Visibility == "private" {
+		if p.ID == project && me.ID != "" && p.Creator == me.ID && p.Visibility == "private" {
 			allowed = true
 			break
 		}
 	}
-	b := pool[folderTarget(req.Daemon)]
-	if !allowed || b == nil || !mayBrowse(mc, r, req.Daemon) {
-		w.WriteHeader(403)
-		return
+	if !allowed {
+		return "", 403
 	}
-	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
-	defer cancel()
-	b.dispatchJob(w, &directoryJob{Product: &req, ctx: ctx})
+	return me.ID, 200
 }
