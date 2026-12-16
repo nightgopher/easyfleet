@@ -102,6 +102,7 @@ const dispatch = (() => {
       !/文档|翻译|写代码|前端|改代码|教程|无需运行|不要执行|macos|macbook|xcode|本机|当前设备/i.test(text)
   }
   function withLocation(r,pid,text){
+    if(policy?.serverContext)return text
     const i=infrastructure()
     if(!i||!r)return text
     const local=r.daemon_id===i.daemon

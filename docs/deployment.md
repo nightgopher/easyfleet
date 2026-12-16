@@ -143,11 +143,11 @@ deploy/publish-infrastructure.sh "$QUIET_INVENTORY" "$INFRA_DAEMON_ID" "$MINI_SS
 
 发布脚本原子替换工作台目录下的 infrastructure.json，原 Markdown 留在知识库。登录后的工作台在读取调度策略时取得清单，刷新即可生效。不要写入密钥、账号或私人台账。回退时还原原文件或移走该文件并刷新页面。服务位置面板应显示已核对的主机名，临时工作区查询网关状态时检查推荐设备，项目任务仍以绑定目录为准。
 
-普通消息、专家工具和交接按本轮目标重建环境资料。它们随消息保存在 Multica，可在消息下展开。基础设施主机的本机入口只附加给该主机上的工具。独立任务打开独立草稿，用户发送后才新建临时会话，不复制项目、摘要和源文件。检查时分别从其他设备和服务主机发起仅回答服务归属的测试。
+生产工作台在提交聊天消息时按会话的 Agent、运行端和设备重新读取部署清单，覆盖旧页面追加的环境说明。新版页面通过 routing 的 serverContext 标记停止重复追加，独立本地预览保留前端回退。普通消息、排队、补充、专家对话和交接都经过此入口。已经提交的排队消息保留提交时的配置，历史消息不回写。清单不可用时仅提示缺少配置，无法确认目标则暂停发送。环境资料随消息保存在 Multica，可在消息下展开。基础设施主机的本机入口只附加给该主机上的工具。独立任务打开独立草稿，用户发送后才新建临时会话，不复制项目、摘要和源文件。检查时分别从其他设备和服务主机发起仅回答服务归属的测试。
 
 已登记的执行端按绑定状态接收应用入口。网关说明作为本轮环境上下文附在消息中，不更改原工具的系统指令。只在任务要求联调时使用。模型名、凭据、可用性不从工作台聊天状态推断。
 
-Alice 的 deploy/fleet-magpie 安装在 ~/.local/bin，使用进程内解析和 HTTPS 主机名验证，不修改系统 DNS。将 deploy/magpie-peer.conf 置于 Mini 网关 http 块内原 Multica 监听之后，执行 nginx -t 并平滑重载。只允许指定设备访问四个模型接口。客户端从当前项目环境读取 MAGPIE_API_KEY，models 输出模型 ID，embeddings 与 chat/completions 从标准输入接收 JSON，audio/transcriptions 读取 WAV 并使用 MAGPIE_ASR。未设项目授权仅允许 models 做匿名连通检查。无身份校验的演示站不要接入付费模型。
+Alice 的 deploy/fleet-magpie 安装在 ~/.local/bin，使用进程内解析和 HTTPS 主机名验证，不修改系统 DNS。将 deploy/magpie-peer.conf 置于 Mini 网关 http 块内原 Multica 监听之后，执行 nginx -t 并平滑重载。只允许指定设备访问四个模型接口。工作台只提供变量名称，不读取或分发密钥。网关授权与 Multica 登录及工具自身登录互相独立。客户端从当前项目环境读取 MAGPIE_API_KEY，models 输出模型 ID，embeddings 与 chat/completions 从标准输入接收 JSON，audio/transcriptions 读取 WAV 并使用 MAGPIE_ASR。未设项目授权仅允许 models 做匿名连通检查。无身份校验的演示站不要接入付费模型。
 
 ### 对话附件
 

@@ -87,14 +87,8 @@ func routing(w http.ResponseWriter, r *http.Request, mc http.Handler) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	if r.Method == "GET" {
-		hosts := map[string]routeHost{}
-		for _, pair := range strings.Split(os.Getenv("FLEET_HOSTS"), ",") {
-			id, osName, _ := strings.Cut(pair, "=")
-			if id != "" && (osName == "mac" || osName == "linux") {
-				hosts[id] = routeHost{OS: osName, Bound: id == *directoryDaemon, Folders: folderTarget(id) != "" && len(locations[id]) > 0}
-			}
-		}
-		json.NewEncoder(w).Encode(map[string]any{"hosts": hosts, "terms": vocabulary, "infrastructure": readInfrastructure("infrastructure.json", hosts)})
+		hosts := routeHosts()
+		json.NewEncoder(w).Encode(map[string]any{"serverContext": r.Host == "fleet-integration", "hosts": hosts, "terms": vocabulary, "infrastructure": readInfrastructure("infrastructure.json", hosts)})
 		return
 	}
 	var in struct {
@@ -123,4 +117,15 @@ func routing(w http.ResponseWriter, r *http.Request, mc http.Handler) {
 	}
 	key, _ := os.ReadFile(os.Getenv("FLEET_ROUTER_KEY_FILE"))
 	json.NewEncoder(w).Encode(classify(r.Context(), decisionClient, os.Getenv("FLEET_ROUTER_URL"), strings.TrimSpace(string(key)), strings.Join(words, " ")))
+}
+
+func routeHosts() map[string]routeHost {
+	hosts := map[string]routeHost{}
+	for _, pair := range strings.Split(os.Getenv("FLEET_HOSTS"), ",") {
+		id, osName, _ := strings.Cut(pair, "=")
+		if id != "" && (osName == "mac" || osName == "linux") {
+			hosts[id] = routeHost{OS: osName, Bound: id == *directoryDaemon, Folders: folderTarget(id) != "" && len(locations[id]) > 0}
+		}
+	}
+	return hosts
 }
