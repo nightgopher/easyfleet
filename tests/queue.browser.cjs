@@ -12,6 +12,7 @@ const path=require('node:path')
  const rs=['Mini','Mac','Alice'].map((name,i)=>({id:String(i),daemon_id:name,workspace_id:'w',owner_id:'u',status:'online',name:'Codex ('+name+')',provider:'codex'}))
  const agents=rs.map(r=>({id:'ag'+r.id,model:'example',workspace_id:'w',runtime_id:r.id,permission_mode:'private',owner_id:'u'}))
  const chats=[{id:'a',agent_id:'ag0',workspace_id:'w',creator_id:'u',title:'跨设备验收',status:'active',project_id:'pr'}]
+ const uploads=[]
  let queue=[],active=true,cap=true,conflict=false,seq=0
  p.on('pageerror',e=>errors.push(String(e)))
  await p.route('**/*',async route=>{
@@ -20,6 +21,10 @@ const path=require('node:path')
   if(!x.startsWith('/dispatch/')&&!x.startsWith('/api/'))return route.fulfill({path:path.join(__dirname,'../web',x==='/'?'index.html':x)})
   const body=req.postDataJSON()
   let value=({'/api/status':{Devices:[]},'/api/jobs':[], '/dispatch/me':{id:'u'},'/dispatch/workspaces':[{slug:'easyfleet',id:'w'}],'/dispatch/runtimes':rs,'/dispatch/agents':agents,'/dispatch/chat/sessions':chats,'/dispatch/projects':{projects:[{title:'测试工程',visibility:'private',workspace_id:'w',id:'pr'}]},'/dispatch/projects/pr/resources':{resources:rs.slice(0,3).map(r=>({resource_type:'local_directory',resource_ref:{daemon_id:r.daemon_id,local_path:'/home/'+r.daemon_id+'/Projects/test'}}))},'/dispatch/routing':{hosts:{Mini:{os:'linux',bound:false},Mac:{os:'mac',bound:false},Alice:{os:'mac',bound:true}},terms:[]},'/dispatch/threads':links})[x]||{}
+  if(x.endsWith('/a/upload')){
+   uploads.push(body);value={id:'img'+uploads.length}
+  }
+  if(x.endsWith('/img1/image'))value={src:'data:image/png;base64,'+uploads[0].data}
   if(x.endsWith('/pending-task'))value=active?{task_id:'main',status:'running',supports_queue:true,can_supplement:cap,queued_tasks:queue}:{}
   if(x.endsWith('/a/messages')){
    if(body){
@@ -27,7 +32,7 @@ const path=require('node:path')
     sent.push(body)
     const task_id='q'+(++seq)
     if(!body.steer)queue.push({task_id,content:body.content,status:'queued'})
-    value={task_id,queued:!body.steer,steered:body.steer}
+    value={task_id,attachment_ids:body.attachment_ids,queued:!body.steer,steered:body.steer}
    }else value=data.a
   }
   if(x.endsWith('/main/messages'))value={events:[],last:0}
@@ -77,6 +82,33 @@ const path=require('node:path')
  await click('[data-queue-op=remove]')
  await p.waitForSelector('#turnQueue',{state:'hidden'})
  assert(!await p.isVisible('#steerTurn'))
+ // Paste + drop at phone width, remove a file, queue image-only, reload history.
+ await p.evaluate(async()=>{
+   const canvas=document.createElement('canvas')
+   const blob=await new Promise(done=>canvas.toBlob(done))
+   const dt=new DataTransfer()
+   dt.items.add(new File([blob],'截图.png',{type:'image/png'}))
+   document.querySelector('#prompt').dispatchEvent(new ClipboardEvent('paste',{clipboardData:dt}))
+   document.querySelector('#compose').dispatchEvent(new DragEvent('drop',{dataTransfer:dt}))
+ })
+ await p.waitForSelector('.fileItem:nth-child(2)')
+ assert.equal(uploads.length,0)
+ await click('.fileItem:last-child button:last-child')
+ await click('.fileItem .pic')
+ await click('.photoZoom button')
+ assert(await p.evaluate(()=>document.querySelector('#compose').scrollWidth<=document.querySelector('#compose').clientWidth+1))
+ await p.press('#prompt','Enter')
+ await p.waitForSelector('[data-queued]')
+ assert.deepEqual(sent.at(-1).attachment_ids,['img1'])
+ assert.equal(uploads[0].name,'截图.png')
+ assert(!await p.isVisible('[data-queue-op=edit]'))
+ data.a.push({role:'user',content:'截图',created_at:new Date().toISOString(),attachments:[{filename:'截图.png',id:'img1'}]})
+ queue=[]
+ await p.reload()
+ await p.locator('.historyImage').scrollIntoViewIfNeeded()
+ await p.waitForFunction(()=>document.querySelector('.historyImage img')?.naturalWidth>0)
+ await click('.historyImage')
+ await click('.photoZoom button')
  await click('#stopTurn')
  await p.waitForSelector('#stopTurn',{state:'hidden'})
  assert(!active)

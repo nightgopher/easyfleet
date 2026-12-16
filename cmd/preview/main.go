@@ -28,7 +28,11 @@ func proxy(raw string, fleet bool) http.Handler {
 		p.SetURL(u)
 		p.Out.Header = make(http.Header)
 		if p.In.Method == "POST" {
-			p.Out.Header.Set("Content-Type", "application/json")
+			if p.In.URL.Path == "/dispatch/upload-file" {
+				p.Out.Header.Set("Content-Type", p.In.Header.Get("Content-Type"))
+			} else {
+				p.Out.Header.Set("Content-Type", "application/json")
+			}
 		}
 		if fleet {
 			p.Out.Header.Set("X-Fleet", "1")
@@ -75,6 +79,9 @@ func handler(mc, fleet, static http.Handler) http.Handler {
 		post := r.Method == "POST" && r.Header.Get("Origin") == "http://"+addr && r.Header.Get("X-Fleet") == "1"
 		if r.Host != addr || (r.Header.Get("Sec-Fetch-Site") == "cross-site" && path != "/") || (!get && !post) {
 			http.Error(w, "forbidden", 403)
+			return
+		}
+		if attachmentRequest(w, r, mc, post) {
 			return
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 128<<10)

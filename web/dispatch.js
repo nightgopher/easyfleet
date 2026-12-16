@@ -48,10 +48,10 @@ const dispatch = (() => {
     const csrf=name=>document.cookie.split('; ').find(c=>c.startsWith(name+'='))?.slice(name.length+1)
     const response=typeof window!=='undefined'&&window.fleetRequest?await window.fleetRequest(path,data):await fetch('/dispatch'+path,{
       method:data===undefined?'GET':'POST',headers:{'X-Fleet':'1','X-CSRF-Token':csrf('multica_csrf_session')||csrf('multica_csrf')||'','Content-Type':'application/json'},
-      body:JSON.stringify(data),cache:'no-store',signal:AbortSignal.timeout(path==='/folders'&&['clone','import'].includes(data?.op)?45000:18000)
+      body:JSON.stringify(data),cache:'no-store',signal:AbortSignal.timeout((/\/(upload|image)$/.test(path)?60000:path==='/folders'&&['clone','import'].includes(data?.op)?45000:18000))
     })
     if(!response.ok){
-      const err=new Error(({401:'请登录 Multica，再刷新工作台',403:'当前账号没有操作权限',409:'任务状态已变化，请刷新',502:'调度服务暂时不可用，请稍后重试'})[response.status]||'调度请求失败（'+response.status+'）')
+      const err=new Error(({401:'请登录 Multica，再刷新工作台',403:'当前账号没有操作权限',409:'任务状态已变化，请刷新',413:'附件超过网关大小限制',415:'附件格式不支持',502:'调度服务暂时不可用，请稍后重试'})[response.status]||'调度请求失败（'+response.status+'）')
       err.status=response.status
       throw err
     }
@@ -1357,6 +1357,7 @@ const dispatch = (() => {
       progress&&excerpt(progress.content)?'## 最近进展（摘录，待核对）\n'+excerpt(progress.content):progress?'## 环境\n请在目标设备重新核对工作目录和运行环境。':''].filter(Boolean).join('\n\n')
   }
   function handoff(once=false){
+    if(pickedFiles().length){toast('请先发送或移除附件，再交接');return}
     if(!current||busy||pending?.task_id||readingSession||readError||!threadReady)return
     window.fleetMobile?.closeSheet()
     const root=rootOf(current),origin=current
@@ -1736,6 +1737,7 @@ const dispatch = (() => {
     }
   }
   function leave(){
+    watcher?.disconnect();watcher=null
     document.querySelector('.quietDialog[open]')?.close()
     handoffDialog?.close()
     resetRoute()
@@ -1800,10 +1802,124 @@ const dispatch = (() => {
       }
     }
   }
-  const writerHTML=()=>'<div class="writer"><div id="turnQueue" hidden></div><form id="compose"><textarea id="prompt" rows="1" maxlength="16000" placeholder="描述任务，或直接提问…" aria-label="给选定设备发送任务"></textarea><div id="recommendation" role="status" hidden></div><div class="controlbar"><button id="mobileSettings" type="button" aria-label="执行设置" aria-haspopup="dialog"></button><div id="choices"></div><button id="steerTurn" type="button" title="尝试补充到本轮，若已结束则作为新消息发送" hidden>立即补充</button><button id="submitTask" type="submit" aria-label="发送任务"></button><button type="button" id="stopTurn" title="停止当前执行" aria-label="停止当前执行" hidden><span class="square"></span></button></div></form><div class="under"><span id="feedback" role="status"></span><small><span id="keyHint">Enter 发送 · Shift + Enter 换行</span></small></div><details class="routeLog"><summary>调度记录 · 本机最近 30 条</summary><div id="routeHistory"></div></details></div>'
+  // Keep unsent files in memory, scoped to the same draft as the prompt.
+  const fileDrafts=new Map()
+  const pickedFiles=()=>fileDrafts.get(draftKey())||[]
+  const imageName=name=>/\.(png|jpe?g|webp|gif)$/i.test(name)
+  const promptText=()=>$('#prompt').value.trim()||(pickedFiles().length?'请查看并分析所附文件。':'')
+  const readFile=file=>new Promise((resolve,reject)=>{
+    const reader=new FileReader()
+    reader.onload=()=>resolve(reader.result)
+    reader.onerror=()=>reject(Error('读取附件失败'))
+    reader.readAsDataURL(file)
+  })
+  function zoom(src,name){
+    const d=document.createElement('dialog')
+    d.className='photoZoom'
+    d.innerHTML='<button type="button" aria-label="关闭预览">×</button><img alt="'+esc(name)+'">'
+    d.querySelector('img').src=src
+    d.onclick=()=>d.close()
+    d.onclose=()=>d.remove()
+    document.body.append(d);d.showModal()
+  }
+  function showFiles(){
+    const tray=$('#fileTray')
+    if(!tray)return
+    const files=pickedFiles()
+    $('#addFile').disabled=busy
+    if(tray._files===files&&tray._busy===busy&&tray._model===model)return
+    tray._files=files;tray._busy=busy;tray._model=model
+    tray.hidden=!files.length
+    if(!files.length){tray.innerHTML='';return}
+    tray.innerHTML='<div class="fileList"></div><small></small>'
+    const list=tray.firstChild
+    for(const item of files){
+      const el=document.createElement('div'),name=item.file.name
+      el.className='fileItem'
+      el.innerHTML='<span class="truncate">'+esc(name)+'</span><button type="button" aria-label="移除附件 '+esc(name)+'">×</button>'
+      el.title=name
+      const remove=el.lastChild
+      remove.disabled=busy
+      remove.onclick=()=>{
+        if(busy)return
+        fileDrafts.set(draftKey(),files.filter(x=>x!==item));resetRoute();state()
+      }
+      if(imageName(name)){
+        const btn=document.createElement('button')
+        btn.type='button';btn.className='pic';btn.setAttribute('aria-label','放大 '+name)
+        btn.innerHTML='<img alt="">'
+        item.src.then(src=>{
+          btn.firstChild.src=src
+          btn.onclick=()=>zoom(src,name)
+        }).catch(()=>{btn.textContent='读取失败'})
+        el.prepend(btn)
+      }
+      list.append(el)
+    }
+    tray.lastChild.textContent=files.length+'/6 · '+(busy?'正在提交附件…':files.some(x=>imageName(x.file.name))?'识图取决于所选工具和模型':'发送时上传到当前会话')
+  }
+  function setupFiles(box){
+    const input=$('#fileInput'),form=$('#compose')
+    if(!input)return
+    $('#addFile').onclick=()=>input.click()
+    function add(items){
+      if(busy)return
+      const files=[...pickedFiles()]
+      for(const file of items){
+        if(files.length>=6){toast('每条消息最多 6 个附件');break}
+        if(!file.size||file.size>8*1024*1024){toast('请选择非空且不超过 8 MB 的附件');continue}
+        if(!imageName(file.name)&&!/\.(pdf|md|txt|csv|json|log)$/i.test(file.name)){toast('支持 PNG、JPEG、WebP、GIF、PDF 和文本文件');continue}
+        const src=readFile(file)
+        src.catch(()=>toast('读取附件失败，请重新选择'))
+        files.push({file,src})
+      }
+      fileDrafts.set(draftKey(),files);resetRoute();state();box.focus()
+    }
+    input.onchange=()=>{add(input.files);input.value=''}
+    box.onpaste=e=>{
+      if(!e.clipboardData?.files.length)return
+      e.preventDefault();add(e.clipboardData.files)
+    }
+    form.ondragover=e=>{if(e.dataTransfer.types.includes('Files')){e.preventDefault();form.classList.add('dragFiles')}}
+    form.ondragleave=e=>{if(!form.contains(e.relatedTarget))form.classList.remove('dragFiles')}
+    form.ondrop=e=>{
+      form.classList.remove('dragFiles')
+      if(e.dataTransfer.files.length){e.preventDefault();add(e.dataTransfer.files)}
+    }
+  }
+  function historyFiles(files){
+    return (files||[]).map(f=>imageName(f.filename)&&/^[a-z0-9-]+$/i.test(f.id)?
+      '<button type="button" class="historyImage" data-photo="'+esc(f.id)+'" title="'+esc(f.filename)+'">加载图片…</button>':
+      '<small class="fileLabel">'+esc(f.filename)+'</small>').join('')
+  }
+  let watcher
+  function loadImages(pane,prior){
+    watcher?.disconnect()
+    const buttons=pane.querySelectorAll?.('[data-photo]')
+    if(!buttons?.length)return
+    const load=async btn=>{
+      watcher?.unobserve(btn)
+      btn.disabled=true
+      try{
+        const {src}=await call('/attachments/'+btn.dataset.photo+'/image')
+        if(!/^data:image\/(png|jpeg|gif|webp);base64,/.test(src))throw Error()
+        btn.innerHTML='<img alt="">';btn.firstChild.src=src;btn.firstChild.alt=btn.title
+        btn.onclick=()=>zoom(src,btn.title)
+      }catch{btn.textContent='图片加载失败 · 重试';btn.onclick=()=>load(btn)}
+      finally{btn.disabled=false}
+    }
+    watcher=new IntersectionObserver(entries=>entries.forEach(e=>{if(e.isIntersecting)load(e.target)}))
+    buttons.forEach(btn=>{
+      const old=prior.get(btn.dataset.photo)
+      if(old)btn.replaceWith(old)
+      else watcher.observe(btn)
+    })
+  }
+  const writerHTML=()=>'<div class="writer"><div id="turnQueue" hidden></div><form id="compose"><input id="fileInput" hidden type="file" multiple accept=".png,.jpg,.jpeg,.webp,.gif,.pdf,.txt,.md,.json,.log,.csv"><div id="fileTray" hidden></div><textarea id="prompt" rows="1" maxlength="16000" placeholder="描述任务，或直接提问…" aria-label="给选定设备发送任务"></textarea><div id="recommendation" role="status" hidden></div><div class="controlbar"><button type="button" id="addFile" aria-label="添加图片或文件" title="粘贴、拖入或选择附件，单个不超过 8 MB">'+icon('plus')+'</button><button id="mobileSettings"  type="button" aria-label="执行设置" aria-haspopup="dialog"></button><div id="choices"></div><button id="steerTurn" type="button" title="尝试补充到本轮，若已结束则作为新消息发送" hidden>立即补充</button><button id="submitTask" type="submit" aria-label="发送任务"></button><button type="button" id="stopTurn" title="停止当前执行" aria-label="停止当前执行" hidden><span class="square"></span></button></div></form><div class="under"><span id="feedback" role="status"></span><small><span id="keyHint">Enter 发送 · Shift + Enter 换行</span></small></div><details class="routeLog"><summary>调度记录 · 本机最近 30 条</summary><div id="routeHistory"></div></details></div>'
   function setupWriter(key,text){
     const box=$('#prompt')
     box.value=text
+    setupFiles(box)
     showRecords()
     box.oninput=e=>{
       if(current&&threadReady&&!pending?.task_id&&!readingSession&&!readError&&!busy&&!e?.isComposing&&e?.data==='@'&&/(^|\s)@$/.test(box.value)){
@@ -1955,6 +2071,11 @@ const dispatch = (() => {
   }
   let readingSession=false,readError=''
   function blocked(){
+    if(pickedFiles().length){
+      if(isProduct(selected))return '产品讨论无法读取附件，请换用可读取文件的工具'
+      const m=catalog.find(m=>m.id===model)
+      if(pickedFiles().some(x=>imageName(x.file.name))&&(m?.supports_vision===false||Array.isArray(m?.input_modalities)&&!m.input_modalities.includes('image')))return '当前模型不支持图片，请切换模型'
+    }
     if(infraDraft&&(auto()||projectID||!selected||selected.daemon_id!==infrastructure()?.daemon))return '独立任务仅限基础设施主机的临时工作区，请新建普通对话切换范围'
     if(readError)return readError
     if(auto()){
@@ -1996,13 +2117,13 @@ const dispatch = (() => {
     const reason=blocked()
     showRoute()
     if($('#keyHint'))$('#keyHint').textContent=(stop?(followUp()?'Enter 排队':'等待本轮结束'):auto()&&!plan?'Enter 推荐':'Enter 发送')+' · Shift + Enter 换行'
-    btn.disabled=checking||busy||!!readError||readingSession||!!reason||!$('#prompt').value.trim()||(stop&&!followUp())
+    btn.disabled=checking||busy||!!readError||readingSession||!!reason||!promptText()||(stop&&!followUp())
     btn.classList.toggle('routing',auto())
     btn.innerHTML=auto()?(checking?'核对中':plan?'确认发送':'推荐设备'):busy?icon('loader'):stop?'排队':icon('arrow-up')
     btn.setAttribute('aria-label',auto()?btn.innerHTML:stop?'加入队列':'发送任务')
     btn.title=btn.getAttribute('aria-label')
     btn.classList.toggle('enqueue',stop)
-    queueControls()
+    showFiles();queueControls()
     $('#feedback').textContent=readError|| (busy?'正在提交…':stop?activeTasks.length>1?activeTasks.length+' 台设备执行中 · 可停止本轮':({queued:'排队中',waiting_local_directory:'等待目录空闲',dispatched:'已派发'}[pending.status]||'执行中')+' · '+(pending.source?labelFor(pending.source):selected?host(selected):'远端'):readingSession?'正在同步会话…':reason||(auto()?'':[contextLabel(),discovery||projectIssue,isProduct(selected)?(projectID?'产品讨论 · 发送时附上已选项目资料，可在 Agent 配置中查看':'产品讨论 · 临时工作区不加载项目资料'):isEA(selected)?'EasyAgent 采用非交互模式，需审批的操作不会自动放行':!current?'按所选工具权限执行':''].filter(Boolean).join(' · ')))
     $('#feedback').classList.toggle('warning',!!reason)
     const needsDevice=auto()?!!routeError:!localDir()
@@ -2089,13 +2210,18 @@ const dispatch = (() => {
       const hash=JSON.stringify(rows)
       if(previous!==hash){
         previous=hash
+        // Preserve loaded and in-flight previews when a new message arrives.
+        const prior=new Map(Array.from(pane.querySelectorAll?.('[data-photo]')||[])
+          .filter(btn=>btn.disabled||btn.querySelector('img')).map(btn=>[btn.dataset.photo,btn]))
         pane.innerHTML=rows.map((m,i)=>'<article class="'+(m.role==='user'?'mine':'reply')+'">'+
           (m.role==='user'?'':'<div class="by"><img alt="" src="/logo.svg">'+esc(labelFor(m.source))+'</div>')+
           '<div class="bubble">'+(m.role!=='user'&&window.fleetRich?window.fleetRich.render:esc)(m.content|| (m.failure_reason?'任务未完成':'（无文本回复）'))+'</div>'+
+          historyFiles(m.attachments)+
           (m.locationInfo?'<details class="referenceList"><summary>本轮设备与服务位置</summary><pre>'+esc(m.locationInfo)+'</pre></details>':'')+
           (m.references?'<details class="referenceList"><summary>随本条发送的项目资料</summary><pre>'+esc(m.references)+'</pre></details>':'')+
           (m.failure_reason?'<small class="warning">执行失败 · '+esc(m.failure_reason).slice(0,300)+'</small>':'')+
           '<div class="meta">'+(m.role==='user'?'发往 '+esc(labelFor(m.source))+' · ':'')+esc(date(m.created_at))+(decisionContext(m)?'<button data-decision="'+i+'">整理决策</button>':'')+'<button aria-label="复制消息" data-copy="'+i+'">'+icon('copy')+'</button></div></article>').join('')||'<small>等待第一条消息</small>'
+        loadImages(pane,prior)
         window.fleetRich?.draw(pane)
         if(bottom||initial)pane.scrollTop=pane.scrollHeight
       }
@@ -2128,7 +2254,7 @@ const dispatch = (() => {
     const running=!!pending?.task_id
     stopBtn.hidden=!running
     stopBtn.disabled=busy||!!readError
-    steer.hidden=!running||!followUp()||!pending.can_supplement
+    steer.hidden=!!pickedFiles().length||!running||!followUp()||!pending.can_supplement
     steer.disabled=$('#submitTask').disabled
     const rows=activeTasks.flatMap(t=>(t.queued_tasks||[]).map((q,n)=>{
       const text=messageRow({role:'user',content:q.content||''},t.source).content
@@ -2136,7 +2262,7 @@ const dispatch = (() => {
       const button=(op,label)=>'<button type="button" data-queue-op="'+op+'">'+label+'</button>'
       return '<div class="queuedTurn" data-queued="'+esc(q.task_id)+'"><span title="'+esc(text)+'">'+
         esc((t.source!==current?labelFor(t.source)+' · ':'')+(text||'计划任务'))+'</span>'+
-        (actions?((n?button('first','优先'):'')+(text?button('edit','编辑'):'')+button('remove','移除')):'')+'</div>'
+        (actions?((n?button('first','优先'):'')+(text&&!/^〔附件 /.test(text)?button('edit','编辑'):'')+button('remove','移除')):'')+'</div>'
     }))
     list.hidden=!rows.length
     const html=rows.length?'<small>排队中 · '+rows.length+' 条</small>'+rows.join(''):''
@@ -2149,7 +2275,7 @@ const dispatch = (() => {
     const item=activeTasks.find(t=>t.source===current)?.queued_tasks?.find(q=>q.task_id===key)
     if(!item||item.status!=='queued'||item.wakeup_id)return
     const box=$('#prompt'),source=current,editing=op==='edit'
-    if(editing&&box.value){toast('请先处理输入框中的草稿');return}
+    if(editing&&(box.value||pickedFiles().length)){toast('请先处理输入框中的草稿');return}
     const text=messageRow({role:'user',content:item.content||''},source).content
     const epoch=++turn
     clearTimeout(pollTimer);busy=true;box.readOnly=true;controls()
@@ -2182,14 +2308,14 @@ const dispatch = (() => {
     finally{busy=false;controls();if(epoch===turn)read(epoch)}
   }
   async function send(steer=false){
-    const content=$('#prompt').value.trim()
+    const files=pickedFiles(),content=promptText()
     if(current&&content==='/handoff'){if(pending?.task_id){toast('请在本轮结束后交接');return}if(threadReady){$('#prompt').value='';handoff()}return}
     if(!content||busy||checking||blocked()||readingSession||(pending?.task_id&&!followUp()))return
     const parentTask=pending?.task_id
     if(auto()){
       const confirming=!!plan&&plan.text===content&&plan.projectID===projectID&&plan.model===model&&plan.effort===effort
       const chosen=await recommend(content,confirming)
-      if(!chosen||!confirming||!auto()||plan?.id!==chosen.id||$('#prompt').value.trim()!==content)return
+      if(!chosen||!confirming||!auto()||plan?.id!==chosen.id||promptText()!==content)return
       selected=chosen
       if(projectWarning()||!live(selected)){resetRoute();controls();return}
     }
@@ -2226,9 +2352,31 @@ const dispatch = (() => {
         if(!head.can_supplement||head.task_id!==parentTask)throw Error('本轮已变化，补充未发送')
       }
       const body={content:payload,steer}
+      if(files.length){
+        body.attachment_ids=[]
+        for(const item of files){
+          if(epoch!==turn)return
+          if(item.key!==key){
+            const note=$('#fileTray small')
+            if(note)note.textContent='正在上传 '+(body.attachment_ids.length+1)+' / '+files.length+' · '+item.file.name
+            const data=(await item.src).split(',')[1]
+            if(epoch!==turn)return
+            const file=await call('/chat/sessions/'+encodeURIComponent(key)+'/upload',{name:item.file.name,data})
+            if(!file.id)throw Error('附件上传失败')
+            item.id=file.id;item.key=key
+          }
+          body.attachment_ids.push(item.id)
+        }
+        if(epoch!==turn)return
+        body.content='〔附件 '+files.length+' 个〕\n'+payload
+      }
       if(parentTask)body.submission_id=crypto.randomUUID()
       const sent=await call('/chat/sessions/'+encodeURIComponent(key)+'/messages',body)
       if(!original)record((mode?modes[mode]:'手动指定')+' · 已提交 → '+host(selected),tool(selected)+' · '+(model||'默认模型'))
+      if(files.length){
+        fileDrafts.delete(sourceDraft)
+        if(!body.attachment_ids.every(id=>sent.attachment_ids?.includes(id)))toast('消息已发送，部分附件未确认绑定，请核对历史记录')
+      }
       drafts.delete(sourceDraft)
       if(epoch!==turn)return
       if(parentTask)toast(sent.steered?'已提交本轮补充':sent.queued?(steer?'本轮未接收补充，已排队':'已加入队列'):'上轮已结束，已开始新一轮')
@@ -2237,7 +2385,10 @@ const dispatch = (() => {
       if(session)go('agent',key)
     }catch(e){
       toast(e.message+'，请先核对会话再重试')
-      if(session&&epoch===turn){drafts.set(session.id,content);box.value='';go('agent',session.id)}
+      if(session&&epoch===turn){
+        if(files.length){fileDrafts.delete(sourceDraft);fileDrafts.set(session.id,files)}
+        drafts.set(session.id,content);box.value='';go('agent',session.id)
+      }
     }finally{
       busy=false;box.readOnly=false;controls()
       if(original&&epoch===turn)read(epoch,!parentTask)

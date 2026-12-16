@@ -238,7 +238,9 @@ func production(mc http.Handler) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
-		r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
+		if !strings.HasSuffix(r.URL.Path, "/upload") || r.Host != "fleet-integration" {
+			r.Body = http.MaxBytesReader(w, r.Body, 2<<20)
+		}
 		p := r.URL.Path
 		switch r.Host {
 		case "fleet-workbench":
@@ -283,6 +285,9 @@ func production(mc http.Handler) http.Handler {
 				sub := strings.TrimPrefix(p, "/_fleet/dispatch")
 				r.URL.Path = "/dispatch" + sub
 				post := r.Method == "POST" && r.Header.Get("Origin") == *apiOrigin && r.Header.Get("X-CSRF-Token") != ""
+				if attachmentRequest(w, r, mc, post) {
+					return
+				}
 				if sub == "/threads" && (post || r.Method == "GET") {
 					threads(w, r, mc)
 					return
