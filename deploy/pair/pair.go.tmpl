@@ -1,0 +1,264 @@
+package handler
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base32"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"math/big"
+	"net/http"
+	"net/netip"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/multica-ai/multica/server/internal/auth"
+	"github.com/multica-ai/multica/server/internal/middleware"
+	db "github.com/multica-ai/multica/server/pkg/db/generated"
+	"github.com/skip2/go-qrcode"
+)
+
+const fleetHost = "multica.hwj123hwj.asia"
+const fleetChallenge = "__Host-fleet-pair"
+const fleetLifetime = 3 * time.Minute
+
+type fleetPeer struct{ Grant, IP, Name, Kind string }
+type fleetOffer struct {
+	Target        fleetPeer
+	Proof         [32]byte
+	Until         time.Time
+	Compare, User string
+}
+type fleetBook struct {
+	sync.Mutex
+	entries map[string]fleetOffer
+}
+
+var fleetRequests = fleetBook{entries: make(map[string]fleetOffer)}
+
+func (b *fleetBook) change(now time.Time, code string, fn func(*fleetOffer) int) (fleetOffer, int) {
+	b.Lock()
+	defer b.Unlock()
+	o, ok := b.entries[code]
+	if !ok || !o.Until.After(now) {
+		delete(b.entries, code)
+		return fleetOffer{}, 410
+	}
+	status := fn(&o)
+	if status == 204 {
+		delete(b.entries, code)
+	} else if status == 200 {
+		b.entries[code] = o
+	}
+	return o, status
+}
+func (b *fleetBook) start(now time.Time, code string, o fleetOffer) bool {
+	b.Lock()
+	defer b.Unlock()
+	for key, entry := range b.entries {
+		if !entry.Until.After(now) || entry.Target.Grant == o.Target.Grant {
+			delete(b.entries, key)
+		}
+	}
+	if _, exists := b.entries[code]; exists || len(b.entries) >= 256 {
+		return false
+	}
+	b.entries[code] = o
+	return true
+}
+func (b *fleetBook) approve(now time.Time, code, compare, user, ip, action string) (fleetOffer, int) {
+	return b.change(now, code, func(o *fleetOffer) int {
+		if ip == o.Target.IP || user == "" {
+			return 403
+		}
+		if o.User != "" {
+			return 409
+		}
+		if action == "review" {
+			return 200
+		}
+		if compare != o.Compare {
+			return 403
+		}
+		if action == "reject" {
+			return 204
+		}
+		if action != "approve" {
+			return 400
+		}
+		o.User = user
+		return 200
+	})
+}
+func (b *fleetBook) poll(now time.Time, code, proof string, peer fleetPeer) (fleetOffer, int) {
+	return b.change(now, code, func(o *fleetOffer) int {
+		if o.Target != peer || o.Proof != sha256.Sum256([]byte(proof)) {
+			return 403
+		}
+		if o.User == "" {
+			return 202
+		}
+		return 204
+	})
+}
+
+type fleetInput struct{ Code, Action, Compare, Account string }
+
+func fleetRequest(w http.ResponseWriter, r *http.Request, in *fleetInput) bool {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Host != fleetHost || r.Header.Get("Origin") != "https://"+fleetHost || r.Header.Get("Content-Type") != "application/json" || r.Header.Get("X-Fleet") != "1" || r.Header.Get("Authorization") != "" || r.URL.RawQuery != "" {
+		w.WriteHeader(403)
+		return false
+	}
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 512))
+	d.DisallowUnknownFields()
+	if d.Decode(in) != nil || d.Decode(new(any)) != io.EOF {
+		w.WriteHeader(400)
+		return false
+	}
+	return true
+}
+func fleetTarget(w http.ResponseWriter, r *http.Request) (fleetPeer, bool) {
+	var p fleetPeer
+	raw, e := base64.RawURLEncoding.DecodeString(r.Header.Get("X-Fleet-Enrollment"))
+	if e != nil || json.Unmarshal(raw, &p) != nil || len(p.Grant) != 32 || p.IP != r.Header.Get("X-Forwarded-For") || p.Name == "" || (p.Kind != "team" && p.Kind != "mac") {
+		w.WriteHeader(403)
+		return p, false
+	}
+	if c, err := r.Cookie(auth.AuthCookieName); err == nil && c.Value != "" {
+		w.WriteHeader(409)
+		return p, false
+	}
+	return p, true
+}
+func (h *Handler) FleetPage(w http.ResponseWriter, r *http.Request) {
+	if r.Host != fleetHost {
+		w.WriteHeader(404)
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	if r.URL.Path == "/auth/fleet-device.js" {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+		io.WriteString(w, fleetJS)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	io.WriteString(w, fleetHTML)
+}
+func (h *Handler) FleetStart(w http.ResponseWriter, r *http.Request) {
+	if !fleetRequest(w, r, &fleetInput{}) {
+		return
+	}
+	peer, ok := fleetTarget(w, r)
+	if !ok {
+		return
+	}
+	var buf [32]byte
+	rand.Read(buf[:])
+	proof := hex.EncodeToString(buf[:])
+	rand.Read(buf[:])
+	code := base32.StdEncoding.EncodeToString(buf[:])[:10]
+	n, err := rand.Int(rand.Reader, big.NewInt(900000))
+	if err != nil {
+		w.WriteHeader(503)
+		return
+	}
+	now := time.Now()
+	o := fleetOffer{Target: peer, Proof: sha256.Sum256([]byte(proof)), Compare: big.NewInt(n.Int64() + 100000).String(), Until: now.Add(fleetLifetime)}
+	png, err := qrcode.Encode("https://easyfleet.hwj123hwj.asia/join#pair-"+code, qrcode.Medium, 320)
+	if err != nil || !fleetRequests.start(now, code, o) {
+		w.WriteHeader(503)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: fleetChallenge, Value: proof, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: int(fleetLifetime.Seconds())})
+	writeJSON(w, 200, map[string]any{"code": code, "compare": o.Compare, "name": peer.Name, "ip": peer.IP, "qr": base64.StdEncoding.EncodeToString(png), "seconds": int(fleetLifetime.Seconds())})
+}
+func (h *Handler) fleetMember(r *http.Request, id string) (db.User, error) {
+	var empty db.User
+	ctx := r.Context()
+	user, err := h.Queries.GetUser(ctx, parseUUID(id))
+	if err != nil || user.DeletedAt.Valid || !auth.IsEmailAccessAllowed(user.Email) || auth.IsTemporarilyDisabledUser(id, user.Email) {
+		return empty, errors.New("not eligible")
+	}
+	ws, err := h.Queries.GetWorkspaceBySlug(ctx, "easyfleet")
+	if err != nil || ws.DeletionPendingAt.Valid {
+		return empty, errors.New("workspace unavailable")
+	}
+	m, err := h.Queries.GetMemberByUserAndWorkspace(ctx, db.GetMemberByUserAndWorkspaceParams{UserID: user.ID, WorkspaceID: ws.ID})
+	if err != nil || m.Role == "guest" {
+		return empty, errors.New("membership required")
+	}
+	return user, nil
+}
+
+// Only reachable through Multica's Auth, CSRF and RequireHumanActor middleware.
+func (h *Handler) FleetApprove(w http.ResponseWriter, r *http.Request) {
+	var in fleetInput
+	if !fleetRequest(w, r, &in) {
+		return
+	}
+	_, pat := middleware.PersonalAccessTokenFromContext(r.Context())
+	_, cookieErr := r.Cookie(auth.AuthCookieName)
+	ip, e := netip.ParseAddr(r.Header.Get("X-Forwarded-For"))
+	if pat || cookieErr != nil || isMachineCredentialActor(r) || !auth.ValidateCSRF(r) || e != nil || !netip.MustParsePrefix("100.64.0.0/10").Contains(ip) {
+		w.WriteHeader(403)
+		return
+	}
+	id, ok := requireUserID(w, r)
+	if !ok {
+		return
+	}
+	user, err := h.fleetMember(r, id)
+	if err != nil {
+		w.WriteHeader(403)
+		return
+	}
+	if in.Action != "review" && in.Account != user.Email {
+		w.WriteHeader(409)
+		return
+	}
+	o, status := fleetRequests.approve(time.Now(), strings.ToUpper(in.Code), in.Compare, id, ip.String(), in.Action)
+	if status != 200 || in.Action != "review" {
+		w.WriteHeader(status)
+		return
+	}
+	writeJSON(w, 200, map[string]string{"name": o.Target.Name, "ip": o.Target.IP, "type": o.Target.Kind, "account": user.Email, "compare": o.Compare})
+}
+func (h *Handler) FleetPoll(w http.ResponseWriter, r *http.Request) {
+	var in fleetInput
+	if !fleetRequest(w, r, &in) {
+		return
+	}
+	peer, ok := fleetTarget(w, r)
+	if !ok {
+		return
+	}
+	c, err := r.Cookie(fleetChallenge)
+	if err != nil || len(c.Value) != 64 {
+		w.WriteHeader(403)
+		return
+	}
+	o, status := fleetRequests.poll(time.Now(), in.Code, c.Value, peer)
+	if status != 204 {
+		w.WriteHeader(status)
+		return
+	}
+	user, err := h.fleetMember(r, o.User)
+	if err != nil {
+		w.WriteHeader(403)
+		return
+	}
+	session, err := h.issueJWT(user)
+	if err != nil || auth.SetAuthCookies(w, session) != nil {
+		w.WriteHeader(503)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: fleetChallenge, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, MaxAge: -1})
+	w.WriteHeader(204)
+}

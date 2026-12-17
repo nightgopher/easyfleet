@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -181,6 +182,9 @@ func serveEntry(w http.ResponseWriter, r *http.Request, action string) {
 	}
 	if action == "check" {
 		if active >= 0 {
+			v := list[active]
+			meta, _ := json.Marshal(map[string]string{"Grant": v.ID, "Name": v.Name, "Kind": v.Kind, "IP": ip})
+			w.Header().Set("X-Fleet-Enrollment", base64.RawURLEncoding.EncodeToString(meta))
 			w.WriteHeader(204)
 		} else {
 			w.WriteHeader(403)

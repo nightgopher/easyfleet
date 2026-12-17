@@ -1,0 +1,92 @@
+package handler
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestFleetPairLifecycle(t *testing.T) {
+	b := fleetBook{entries: make(map[string]fleetOffer)}
+	peer := fleetPeer{Grant: "g1", IP: "100.64.0.4", Name: "demo", Kind: "mac"}
+	now := time.Now()
+	o := fleetOffer{Target: peer, Until: now.Add(time.Minute), Proof: sha256.Sum256([]byte("proof")), Compare: "123456"}
+	check := func(want, got int) {
+		t.Helper()
+		if want != got {
+			t.Fatalf("want %d got %d", want, got)
+		}
+	}
+	b.start(now, "C", o)
+	_, s := b.poll(now, "C", "proof", peer)
+	check(202, s)
+	_, s = b.approve(now, "C", o.Compare, "user", peer.IP, "approve")
+	check(403, s)
+	_, s = b.approve(now, "C", "different", "user", "100.64.0.3", "approve")
+	check(403, s)
+	_, s = b.approve(now, "C", o.Compare, "user", "100.64.0.3", "approve")
+	check(200, s)
+	_, s = b.approve(now, "C", o.Compare, "user2", "100.64.0.3", "approve")
+	check(409, s)
+	_, s = b.poll(now, "C", "unknown", peer)
+	check(403, s)
+	other := peer
+	other.Grant = "re-enrolled"
+	_, s = b.poll(now, "C", "proof", other)
+	check(403, s)
+	var success atomic.Int32
+	var wg sync.WaitGroup
+	for range 25 {
+		wg.Go(func() {
+			grant, status := b.poll(now, "C", "proof", peer)
+			if status == 204 && grant.User == "user" {
+				success.Add(1)
+			} else if status != 410 {
+				t.Errorf("unexpected %d", status)
+			}
+		})
+	}
+	wg.Wait()
+	check(1, int(success.Load()))
+	b.start(now, "D", o)
+	_, s = b.approve(o.Until, "D", o.Compare, "user", "100.64.0.3", "approve")
+	check(410, s)
+	b.start(now, "E", o)
+	_, s = b.approve(now, "E", o.Compare, "user", "100.64.0.3", "reject")
+	check(204, s)
+	_, s = b.poll(now, "E", "proof", peer)
+	check(410, s)
+	b.start(now, "F", o)
+	b.start(now, "G", o)
+	_, s = b.poll(now, "F", "proof", peer)
+	check(410, s)
+}
+func TestFleetPairHTTP(t *testing.T) {
+	h := new(Handler)
+	r := httptest.NewRequest("POST", "https://"+fleetHost+"/auth/fleet-start", strings.NewReader("{}"))
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("Origin", "https://"+fleetHost)
+	r.Header.Set("X-Fleet", "1")
+	r.Header.Set("X-Forwarded-For", "100.64.0.4")
+	r.Header.Set("X-Fleet-Enrollment", base64.RawURLEncoding.EncodeToString([]byte(`{"Grant":"12345678123456781234567812345678","Name":"Demo","Kind":"team","IP":"100.64.0.4"}`)))
+	w := httptest.NewRecorder()
+	h.FleetStart(w, r)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "\"qr\"") || len(w.Result().Cookies()) != 1 || !w.Result().Cookies()[0].HttpOnly || strings.Contains(w.Body.String(), w.Result().Cookies()[0].Value) {
+		t.Fatal("bad response", w.Code)
+	}
+	for _, key := range []string{"X-Fleet-Enrollment", "Origin", "X-Fleet", "Content-Type", "X-Forwarded-For"} {
+		req := r.Clone(t.Context())
+		req.Body = httptest.NewRequest("POST", "/", strings.NewReader("{}")).Body
+		req.Header.Del(key)
+		w := httptest.NewRecorder()
+		h.FleetStart(w, req)
+		if w.Code != 403 {
+			t.Fatal(key, w.Code)
+		}
+	}
+}

@@ -57,3 +57,47 @@
  }
  document.addEventListener('click',e=>{if(e.target.closest('[data-enroll]'))manage()})
 })()
+
+;(()=>{
+ function review(code=''){
+  const box=document.createElement('dialog')
+  box.className='inviteBox'
+  box.setAttribute('aria-label','确认新设备登录')
+  box.innerHTML='<header><h2>确认新设备登录</h2><button id="pairClose">关闭</button></header><form><label>电脑显示的配对码<input required autocomplete="off" autocapitalize="characters" maxlength="12" placeholder="ABCDE-FG234"></label><button class="primary">核对设备</button></form><p role="status"></p><div hidden><strong></strong><p></p><button id="denyPair">拒绝</button> <button id="allowPair" class="primary">核对一致，允许登录</button></div>'
+  const find=s=>box.querySelector(s)
+  document.body.append(box);box.onclose=()=>box.remove()
+  find('#pairClose').onclick=()=>box.close();box.showModal()
+  const input=find('input'),details=find('div'),status=find('[role=status]')
+  input.value=code
+  let busy=false,info
+  async function send(action){
+   if(busy)return
+   if(action==='review')code=input.value.toUpperCase().replace(/[\s-]/g,'')
+   if(!/^[A-Z2-7]{10}$/.test(code)){status.textContent='请输入电脑显示的 10 位配对码。';return}
+   busy=true;status.textContent='正在核对…'
+   const buttons=box.querySelectorAll('button:not(#pairClose)')
+   buttons.forEach(b=>b.disabled=true)
+   try{
+    const r=await window.fleetRequest('/pair',{action,code,compare:info?.compare,account:info?.account})
+    if(!r.ok)throw Error(({401:'当前浏览器未登录。请在已登录的 EasyFleet 打开「设备 → 确认新设备登录」，输入电脑显示的配对码。',403:'需要使用另一台已登录的工作区成员设备确认。',409:'申请或当前账号已变更，请重新配对。',410:'申请不存在、已失效或已使用。',429:'请求过于频繁，请稍后重试。'})[r.status]||'配对未完成，请重试。')
+    find('form').hidden=true
+    if(action!=='review'){
+     details.hidden=true;status.textContent=action==='approve'?'已确认。请回到电脑，按提示完成本机授权。':'已拒绝登录。'
+     return
+    }
+    info=await r.json()
+    details.hidden=false
+    status.textContent=info.name+' · '+info.ip+' · '+(info.type==='team'?'同事的 Mac':'个人 Mac')
+    find('strong').textContent='核对码　'+info.compare
+    find('div p').textContent='将以 '+info.account+' 登录这台电脑，允许使用该账号的工作区权限。仅在电脑由你本人使用、核对码一致时确认。请勿代同事授权。'
+   }catch(e){status.textContent=e.message}
+   finally{buttons.forEach(b=>b.disabled=false);busy=false}
+  }
+  find('form').onsubmit=e=>{e.preventDefault();send('review')}
+  find('#denyPair').onclick=()=>send('reject')
+  find('#allowPair').onclick=()=>send('approve')
+  if(code)send('review')
+ }
+ window.reviewFleetPair=review
+ document.addEventListener('click',e=>{if(e.target.closest('[data-pair]'))review()})
+})()

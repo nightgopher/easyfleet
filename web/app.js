@@ -103,7 +103,7 @@ function linuxConfig(peer){
  dialog.showModal()
 }
 function networkSetup(open){
- return (window.fleetApiOrigin?'<div id="entryActions">'+(monitorDenied?'':'<button type="button" class="primary" data-enroll>＋ 邀请与审批</button>')+'<a href="/easyfleet-mac.zip" download>下载 Mac 接入助手</a></div>':'')+
+ return (window.fleetApiOrigin?'<div id="entryActions"><button type="button" data-pair>确认新设备登录</button>'+(monitorDenied?'':'<button type="button" class="primary" data-enroll>＋ 邀请与审批</button>')+'<a href="/easyfleet-mac.zip" download>下载 Mac 接入助手</a></div>':'')+
   '<details id="networkSetup" '+(open?'open':'')+'><summary>新设备接入 · Linux / Mac</summary>'+
   (monitorDenied?'':'<h3>Linux 服务器 · 按需配置</h3>'+
   '<p>在可信管理机上运行，需要已验证的目标 SSH 连接、管理员权限和 seoul-tunnel 管理配置。调整访问还需 mini-via-seoul。支持 Ubuntu 22.04 / 24.04、Debian 12 / 13，已有私网配置的机器会停止接入。</p>'+

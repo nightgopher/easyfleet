@@ -1,0 +1,21 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>扫码登录 · EasyFleet</title>
+<style>
+body{background:#f3f7f6;color:#16332e;font:16px/1.55 system-ui,sans-serif;padding:clamp(12px,5vw,60px) 12px;margin:0}
+main{max-width:436px;margin:auto;border-radius:24px;background:white;border:1px solid #dbe6e1;padding:clamp(18px,4vw,36px)}
+header{color:#08765f;font-weight:700}h1{font-size:26px;margin:20px 0 6px}
+p,small{color:#49615e;overflow-wrap:anywhere}#details{background:#edf7f3;border-radius:14px;padding:14px;text-align:center}
+img{display:block;margin:0 auto 10px;width:min(100%,240px);border-radius:10px}
+strong{font:700 26px ui-monospace,monospace;letter-spacing:3px}
+a,button{display:block;font:inherit;text-align:center;color:#08765f;margin:18px auto 0}
+button{width:100%;padding:12px;border:0;border-radius:12px;background:#08765f;color:white;cursor:pointer}
+[hidden]{display:none!important}
+</style></head>
+<body><main><header>EasyFleet　/　Multica</header>
+<h1 id="title">手机扫码登录</h1><p id="device"></p>
+<div id="details" hidden><img id="qr" alt="请用已登录的手机扫码"><div>核对码</div><strong id="compare"></strong>
+<p>无法扫码？在已登录的 EasyFleet 打开「设备 → 确认新设备登录」，输入配对码 <b id="code"></b>。</p></div>
+<p id="status" role="status">正在核对设备…</p>
+<button id="retry" hidden>生成新二维码</button>
+<a id="normal" href="/login">改用 Multica 常规登录</a></main><script src="/auth/fleet-device.js"></script></body></html>

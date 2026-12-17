@@ -1,0 +1,62 @@
+// Runs against synthetic pages only. Exercise both sides of the bridge.
+const {chromium}=require('playwright')
+const path=require('node:path')
+const assert=require('node:assert/strict')
+;(async()=>{
+ const browser=await chromium.launch({channel:'chrome'})
+ try{
+  const app='https://preview.test',mc='https://mc.preview.test'
+  const ctx=await browser.newContext({serviceWorkers:'block'})
+  const phone=await ctx.newPage(),mac=await ctx.newPage()
+  await phone.setViewportSize({width:360,height:800})
+  let approved=false,review=0,errors=[],cli=false
+  for(const p of [phone,mac]){p.setDefaultTimeout(25000);p.on('pageerror',e=>errors.push(String(e)))}
+  const data={name:'Test Mac',ip:'100.64.0.4',compare:'654321'}
+  await ctx.route('**/*',route=>{
+   const req=route.request(),url=new URL(req.url()),x=url.pathname
+   const file=f=>route.fulfill({path:path.resolve(__dirname,'..',f)})
+   const js=body=>route.fulfill({contentType:'text/javascript',body})
+   if(url.origin===mc){
+    if(x==='/auth/fleet-device')return file('deploy/pair/device.html')
+    if(x==='/auth/fleet-device.js')return file('deploy/pair/device.js')
+    if(x==='/auth/fleet-start')return route.fulfill({json:{...data,qr:'',code:'ABCD234567',seconds:180}})
+    if(x==='/auth/fleet-poll')return route.fulfill({status:approved?204:202})
+    if(x==='/login'){cli=url.searchParams.get('cli_callback')==='http://localhost:4567/callback'&&url.searchParams.get('fleet_skip')==='1';return route.fulfill({body:'local consent'})}
+    if(x==='/_fleet/connect')return route.fulfill({contentType:'text/html',body:'<script>window.fleetParent="'+app+'"</script><script src="/_fleet/bridge.js"></script>'})
+    if(x==='/_fleet/bridge.js')return file('deploy/bridge.js')
+    if(x==='/api/fleet-pair'){
+     const body=req.postDataJSON()
+     assert.equal(body.code,'ABCD234567')
+     if(body.action==='review'){review++;return route.fulfill({json:{...data,account:'tester@example.test',type:'mac'}})}
+     assert.equal(body.account,'tester@example.test')
+     assert.equal(body.compare,data.compare)
+     assert.equal(body.action,'approve')
+     approved=true;return route.fulfill({status:200,body:''})
+    }
+    return route.abort()
+   }
+   if(url.origin!==app)return route.abort()
+   if(x==='/fleet-config.js')return js('window.fleetApiOrigin="'+mc+'"')
+   if(x==='/join')return file('web/join.html')
+   if(x==='/minimal')return route.fulfill({contentType:'text/html',body:'<meta charset=utf-8><button data-pair>确认</button><script src="/fleet-config.js"></script><script src="/connect.js"></script><script src="/enroll.js"></script>'})
+   return file('web'+x)
+  })
+  await mac.goto(mc+'/auth/fleet-device?cli_callback=http%3A%2F%2Flocalhost%3A4567%2Fcallback&cli_state='+'1'.repeat(32))
+  await mac.getByText('654321').waitFor()
+  await phone.goto(app+'/join#pair-ABCD234567')
+  await phone.getByText('核对码　654321').waitFor()
+  assert.equal(approved,false);assert.equal(new URL(phone.url()).hash,'')
+  assert(await phone.locator('.inviteBox').evaluate(el=>el.scrollWidth<=el.clientWidth))
+  await phone.click('#allowPair')
+  await phone.getByText(/已确认/).waitFor()
+  await mac.waitForURL('**/login?**')
+  assert(cli);assert(approved)
+  await phone.goto(app+'/minimal')
+  await phone.click('[data-pair]')
+  await phone.fill('input','abcd2-34567')
+  await phone.click('form button')
+  await phone.getByText('核对码　654321').waitFor()
+  assert.equal(review,2);assert.deepEqual(errors,[])
+  console.log('PASS phone approval, fallback code, native local confirmation')
+ }finally{await browser.close()}
+})().catch(e=>{console.error(e);process.exitCode=1})
