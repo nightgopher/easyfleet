@@ -2229,9 +2229,16 @@ const dispatch = (() => {
     }
   }
   function historyFiles(files,session){
-    return (files||[]).map(f=>imageName(f.filename)&&/^[a-z0-9-]+$/i.test(f.id)?
-      '<button type="button" class="historyImage" data-source="'+esc(session)+'" data-photo="'+esc(f.id)+'" title="'+esc(f.filename)+'">加载图片…</button>':
-      '<small class="fileLabel">'+esc(f.filename)+'</small>').join('')
+    return (files||[]).map(f=>{
+      const name=esc(f.filename||'附件')
+      const label='<small class="fileLabel">'+name+'</small>'
+      if(typeof f.id!=='string'||!/^[a-z0-9-]+$/i.test(f.id))return label
+      if(imageName(f.filename))return '<button type="button" class="historyImage" data-source="'+esc(session)+'" data-photo="'+f.id+'" title="'+name+'">加载图片…</button>'
+      // Only use the configured Multica origin and its authenticated download route.
+      if(!window.fleetApiOrigin)return label
+      const href=window.fleetApiOrigin+'/api/attachments/'+f.id+'/download'
+      return '<a class="fileLabel" href="'+esc(href)+'" target="_blank" rel="noopener noreferrer">下载 · '+name+'</a>'
+    }).join('')
   }
   let watcher
   function loadImages(pane,prior){
