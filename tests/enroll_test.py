@@ -27,3 +27,26 @@ class TestEntry(unittest.TestCase):
                 with self.assertRaises(o.Wait):o.install_multica(o.HERE/'target')
                 self.assertFalse((o.HERE/'target').exists())
                 download.assert_not_called()
+
+    def test_pair_opens_before_registration(self):
+        from pathlib import Path
+        import tempfile
+        o=load('onboard')
+        with tempfile.TemporaryDirectory() as d,patch.object(o.socket,'gethostbyname',return_value='100.64.0.1'):
+            o.HOME=Path(d)
+            events=[]
+            def run(exe,*args,**kwargs):
+                if exe=='/usr/bin/curl':
+                    return json.dumps(dict(state=state,kind=kind,ip='100.64.0.4'))
+                events.append((exe,*args))
+            with patch.object(o,'run',run):
+                for state,kind in [('legacy','mac'),('active','phone'),('active','linux')]:
+                    o.network(True,start_pair=True)
+                state,kind='active','mac'
+                o.network(False,start_pair=True)
+                self.assertFalse(events)
+                o.network(True,start_pair=True)
+                self.assertEqual(events,[('/usr/bin/open',o.PAIR_PAGE)])
+                (o.HOME/'.multica/profiles/easyfleet').mkdir(parents=True)
+                o.network(True,start_pair=True)
+                self.assertEqual(len(events),1)

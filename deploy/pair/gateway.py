@@ -35,6 +35,8 @@ def render(conf):
       limit_req zone=entry burst=5 nodelay;''').replace('X-Fleet-Enrollment "";','X-Fleet-Enrollment $fleet_grant;')
     login=block[front:].replace('location / {','''location = /login {
       if ($fleet_cli_pair) { return 302 /auth/fleet-device$is_args$args; }''')
-    return conf[:start]+block[:pos]+paired+api+login+'\n'+block[front:]+conf[end:]
+    # The CLI checks /health before it creates a profile or opens the browser.
+    health=api.replace('location ~ ^/(api/|auth/|ws(?:/|$)) {','location = /health {')
+    return conf[:start]+block[:pos]+paired+health+api+login+'\n'+block[front:]+conf[end:]
 
 if __name__=='__main__':print(render(Path(sys.argv[1]).read_text()),end='')

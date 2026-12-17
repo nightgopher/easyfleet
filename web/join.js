@@ -25,7 +25,11 @@
     const mac=v.state==='legacy'||v.kind==='mac'||v.kind==='team'
     pick('kit').hidden=!mac
     pick('pairMac').hidden=!mac||v.state!=='active'
-    show('设备已接入',v.ip+' · 登录自己的 Multica 账号后即可使用工作台。',mac?'要在这台 Mac 执行任务，请下载助手并双击「开始接入.command」。登录时用已登录的手机扫码，再在电脑上确认执行授权。':v.kind==='linux'?'资源监控需由管理员在设备中心单独配置。':'可通过浏览器将工作台添加到主屏幕。','done')
+    if(!pick('pairMac').hidden){
+     show('用手机扫码登录',v.ip+' · 在这台 Mac 上点「显示登录二维码」，用手机相机扫码。','手机浏览器没登录？在已登录的 EasyFleet 打开「设备 → 确认新设备登录」，输入电脑上的 10 位配对码。要在本机执行任务，请运行接入助手。','done')
+     return
+    }
+    show('设备已接入',v.ip+' · 登录自己的 Multica 账号后即可使用工作台。',mac?'要在这台 Mac 执行任务，请下载助手并双击「开始接入.command」。按提示登录并确认执行授权。':v.kind==='linux'?'资源监控需由管理员在设备中心单独配置。':'可通过浏览器将工作台添加到主屏幕。','done')
    }else if(/^[a-f0-9]{48}$/.test(token))show('接受设备邀请',v.ip+' · 请在要接入的设备上确认。','每条链接只能使用一次。请勿在代收邀请的手机上替电脑确认。','accept')
    else if(v.state==='pending'){
     show('等待管理员批准',v.ip+' · 请管理员在设备中心打开「邀请与审批」。','本页会自动更新，申请 15 分钟内有效。','retry')

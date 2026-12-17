@@ -21,6 +21,7 @@ BIN = HOME / '.local/bin'
 CFG = HOME / '.config/easyfleet/personal'
 VAULT = HOME / 'Projects/personal/hwj/personal-vault'
 MULTICA = 'https://multica.hwj123hwj.asia'
+PAIR_PAGE = MULTICA + '/auth/fleet-device'
 DIGEST = {
     'arm64': '859ef173c791340c2b548bee12d1d36ab6c9e7badce1c7bb104b811d9cb40a6c',
     'amd64': '8b3454d5245baf0004b17b674573510829d47e1e3ea47d2a0c3763e50ac5c3d1',
@@ -64,7 +65,7 @@ def restricted():
     return (profiles/'mini').exists() and not (profiles/'easyfleet').exists()
 
 
-def network(apply):
+def network(apply, *, start_pair=False):
     if restricted():
         run('/usr/bin/curl','-q','-fsS','--noproxy','*','--max-time','8',
             '--resolve','multica.hwj123hwj.asia:17443:100.64.0.1',
@@ -99,6 +100,16 @@ def network(apply):
         if apply:
             run('/usr/bin/open',site+'/join')
         raise Wait('请在本机打开邀请链接，或访问 '+site+'/join 申请。批准后再运行「开始接入」。')
+    if (apply and start_pair and info.get('state') == 'active'
+            and info.get('kind') in ('mac', 'team')
+            and not (HOME/'.multica/profiles/easyfleet').exists()):
+        print('正在打开扫码登录页。请用手机相机扫描电脑上的二维码，核对账号和数字。',flush=True)
+        print('如果没有自动打开，请在这台 Mac 的浏览器打开 '+PAIR_PAGE,flush=True)
+        try:
+            run('/usr/bin/open', PAIR_PAGE)
+        except (Wait,OSError,subprocess.SubprocessError):
+            print('请用上面的地址手动打开。',flush=True)
+        print('登录成功后回到此窗口，按提示注册本机执行工具。',flush=True)
     root = HOME/'Library/Application Support/io.github.clash-verge-rev.clash-verge-rev'
     if apply and root.exists() and ask('是否备份并配置 Clash 私网直连？运行中的 Clash 会重启。'):
         helper = HERE/'easyfleet-network.py'
@@ -141,7 +152,7 @@ def multica(apply):
     if not (profiles/name).exists():
         if not apply:
             raise Wait('尚未注册工作区')
-        if not ask('向个人 Multica 注册本机执行工具，并允许登录时启动？'):
+        if not ask('确认登录后，输入 y 并回车注册本机执行工具，允许登录时启动。仅使用网页版可直接回车。继续吗？'):
             raise Wait('等待注册确认')
         mc('setup','self-host','--server-url',MULTICA,'--app-url',MULTICA,
            interactive=True,timeout=360)
@@ -359,7 +370,7 @@ def main():
                 continue
         print('\n检查 '+name,flush=True)
         try:
-            print('✓',fn(apply))
+            print('✓',network(apply, start_pair=True) if fn is network else fn(apply))
         except (Wait,OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError,tarfile.TarError) as exc:
             failed.append(name)
             print('·',str(exc) if isinstance(exc,Wait) else '未完成，请检查应用版本和网络后重试')

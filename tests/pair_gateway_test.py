@@ -59,6 +59,8 @@ http {
     }
   }
 }''')
+            self.assertEqual(conf.count('location = /health {'),1)
+            self.assertIn('proxy_pass http://127.0.0.1:17880;',conf.split('location = /health {')[1].split('}')[0])
             conf=conf.replace('100.64.0.1:443 ssl','127.0.0.1:'+str(port)).replace('100.64.0.0/10','127.0.0.1').replace('17880',str(dummy.server_port))
             Path(d,'site.conf').write_text(conf)
             threading.Thread(target=dummy.serve_forever,daemon=True).start()

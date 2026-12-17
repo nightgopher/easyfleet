@@ -1,6 +1,7 @@
 """Assemble a reproducible, credential-free Mac onboarding kit."""
 from pathlib import Path
 import os
+import plistlib
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -14,6 +15,7 @@ def build(output, archives=None):
             kit.writestr(entry,data,compress_type=ZIP_DEFLATED)
         for item in ('deploy/onboard.py','deploy/fleet-magpie','web/easyfleet-network.py','deploy/mac_metrics.py'):
             add(Path(item).name,(ROOT/item).read_bytes(),0o600)
+        add('扫码登录.webloc',plistlib.dumps({'URL':'https://multica.hwj123hwj.asia/auth/fleet-device'}),0o600)
         if archives:
             for arch in ('arm64','amd64'):
                 name='multica-'+arch+'.tar.gz'
