@@ -58,7 +58,8 @@ func privateOwner(mc http.Handler, r *http.Request, project string) (string, int
 	var data struct {
 		Projects []struct {
 			ID, Visibility string
-			Creator        string `json:"creator_id"`
+			Creator        string  `json:"creator_id"`
+			Archived       *string `json:"archived_at"`
 		}
 	}
 	if status := lookup(mc, r, "projects", "", &data); status != 200 {
@@ -66,7 +67,7 @@ func privateOwner(mc http.Handler, r *http.Request, project string) (string, int
 	}
 	allowed := false
 	for _, p := range data.Projects {
-		if p.ID == project && me.ID != "" && p.Creator == me.ID && p.Visibility == "private" {
+		if p.ID == project && me.ID != "" && p.Creator == me.ID && p.Visibility == "private" && p.Archived == nil {
 			allowed = true
 			break
 		}

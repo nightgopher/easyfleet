@@ -422,6 +422,57 @@ def product_settings(request):
     return dict(settings=settings, docs=result)
 
 
+def apply_grant(grant):
+    """Local service configuration only. Never put credentials in a project or job result."""
+    from pathlib import Path
+    import shlex
+    import tempfile
+    import fcntl
+    project, revision = grant["project"], grant["revision"]
+    if not re.fullmatch("[a-zA-Z0-9-]{1,80}", project) or type(revision) != int or revision < 1:
+        raise ValueError()
+    root = Path.home() / ".config/easyfleet/project-models"
+    dest = root / (project + ".env")
+    if grant.get("check"):
+        if dest.exists() and dest.read_text().splitlines()[:1] == ["# revision " + str(revision)]:
+            return {"grantStatus":"configured" if grant["enabled"] else "cleared"}
+        return {"grantStatus":"pending"}
+    lines = ["# revision " + str(revision)]
+    if grant["enabled"]:
+        if not re.fullmatch(r"[!-~]{16,4096}", grant["secret"]) or not re.fullmatch(
+                r"[a-zA-Z0-9._-]+/[a-zA-Z0-9._-]+", grant["model"]):
+            raise ValueError()
+        endpoint = "https://magpie.hwj123hwj.asia" + (":17443" if grant["bound"] else "") + "/v1"
+        lines += ["export ENABLE_MAGPIE=1", "export MAGPIE_BASE_URL=" + endpoint,
+                  "export MAGPIE_LLM=" + grant["model"],
+                  "export MAGPIE_API_KEY=" + shlex.quote(grant["secret"])]
+    else:
+        lines += ["export ENABLE_MAGPIE=0", "unset MAGPIE_API_KEY MAGPIE_LLM"]
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (root / ".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if dest.exists() and int(dest.read_text().splitlines()[0].split()[-1]) > revision:
+            raise ValueError()
+        with tempfile.NamedTemporaryFile(mode="w", dir=root, delete=False) as f:
+            try:
+                f.write("\n".join(lines)+"\n")
+                f.flush()
+                os.fsync(f.fileno())
+                os.replace(f.name, dest)
+            finally:
+                Path(f.name).unlink(missing_ok=True)
+        # An operator can explicitly register a single local LaunchAgent per project.
+        service = root / (project + ".launchagent")
+        if service.exists():
+            label = service.read_text().strip()
+            if not re.fullmatch(r"[a-zA-Z0-9._-]{1,128}", label):
+                raise ValueError()
+            subprocess.run(["/bin/launchctl", "kickstart", "-k", "gui/%d/%s" % (os.getuid(), label)],
+                           check=True, timeout=6, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return {"grantStatus":"restarted"}
+    return {"grantStatus":"configured" if grant["enabled"] else "cleared"}
+
+
 def review_checkout(parts, job):
     info = listing(parts, True)
     path, state = info["path"], info["git"]
@@ -524,6 +575,8 @@ def review_checkout(parts, job):
 
 
 def execute(job):
+    if "grant" in job:
+        return apply_grant(job["grant"])
     if job.get("product") and BASE != "--once":
         try:
             return {"product": product_settings(job["product"])}

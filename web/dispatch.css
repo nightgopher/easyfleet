@@ -294,6 +294,22 @@ dialog.quietDialog{width:min(570px,94vw);max-height:88dvh;margin:auto;padding:22
 .expertMeetName{margin-bottom:10px}
 @media(max-width:680px){#expertGrid{grid-template-columns:1fr}#expertComposer select{max-width:100%}}
 
+/* Project model access */
+#projectForm .modelChoice{display:flex;gap:9px;align-items:center;font-size:14px;font-weight:400}
+#projectForm .modelChoice input{margin:0;width:17px;height:17px;accent-color:var(--accent)}
+.modelGrant,.modelGrant form,.modelGrant label,.modelUsage{display:grid;gap:12px;min-width:0}
+.modelGrant .section{margin:0}
+.modelGrant form,.modelUsage{padding:16px;background:var(--wash);border-radius:12px}
+.modelGrant label,.modelUsage{gap:6px;font-size:14px}
+.modelGrant input,.modelGrant select{font:inherit;color:inherit;background:var(--surface,white);width:100%;padding:9px;border:1px solid var(--line);border-radius:8px}
+.modelGrant button{justify-self:start;padding:8px 12px}
+.modelGrant small,.modelGrant details{color:var(--sub);font-size:13px;line-height:1.55}
+.modelGrant progress{width:100%;height:10px;accent-color:var(--accent)}
+.modelDevice{display:flex;gap:8px;align-items:center;border-bottom:1px solid var(--line);padding-bottom:8px;font-size:14px}
+.modelDevice span{flex:1}
+.modelDevice button,.modelGrant [data-refresh]{color:var(--accent);background:var(--wash)}
+.modelGrant .revoke{color:#aa3528;border:1px solid currentColor}
+
 /* Keep the decision, draft and submit action visible together. */
 .transfer.handoffSheet[open]{display:flex;flex-direction:column;width:min(552px,96vw);overflow:hidden;max-height:92dvh;padding-block:0}
 .handoffSheet .sheetTop{flex:none;position:static}

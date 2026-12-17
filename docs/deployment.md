@@ -220,6 +220,16 @@ HTTPS 工作台需要浏览器麦克风权限。点击输入框右侧的麦克�
 - Quiet 缺失时从官方下载并校验签名，安装到用户应用目录。登录同一账号，在已有可信设备批准加密同步。明确确认后才向新目录下载加密 personal-vault。已有同名目录或冲突由本人在 Quiet 核对，不覆盖。安装过程不收集密码或恢复码。
 - 批准完成后重新运行检查。检查覆盖私网入口、工作区和守护进程、模型目录、Quiet 服务与同步状态，不提交任务或发起付费推理。
 
+### 项目模型授权
+
+在 Mini 的 easyfleet-workbench 用户服务设置 FLEET_MODEL_OWNERS（逗号分隔的 Multica 用户 ID，默认关闭）。仅允许名单中私有项目的创建者管理。更新 workbench、web/dispatch.js、web/dispatch.css、deploy/project_grants.py 和已登记 Mac 的 deploy/directories.py。Mini 使用 ~/.local/share/ea-magpie/bin/magpie 和该实例的 HOME。授权状态保存在 ~/.config/easyfleet/model-grants/，不放入版本库或网页。目录助手只允许在 HTTPS、固定设备来源限制和无浏览器 Origin 的专用通道使用。
+
+在「项目空间 → 模型授权」选择一个允许的模型和每日 Tokens 上限。网关按当地日历日计算输入、输出及缓存读写，所有设备共用同一份额度。启用时同步到已关联、归本人所有且在线的执行设备。后续新增设备或离线设备恢复后单独点击同步。撤销先在网关生效，离线设备重新连接后可清除本地配置。调整模型或额度需撤销再启用，会开始一份新的用量记录。项目移交、归档、解绑设备前先撤销，保留的旧凭据不会随目录解绑自动失效。
+
+服务启动脚本在自己的受控环境加载 ~/.config/easyfleet/project-models/<项目ID>.env，使用其中的 ENABLE_MAGPIE、MAGPIE_LLM、MAGPIE_BASE_URL 和 MAGPIE_API_KEY。不要在交互 shell、网页、聊天消息、调试输出或工作区文件中展开密钥。服务本身须实现访问控制。Mac 可在同目录 <项目ID>.launchagent 文件中登记已部署的本用户 LaunchAgent 标签，助手写入配置后重启该服务。未登记服务仅写配置，需由服务自行加载。设备状态仅核对文件版本，推理验收请从服务发起一条合成请求并核对用量。
+
+回退前在工作台撤销不再需要的授权，恢复匹配的程序、助手和网页备份。停用工作台或移除白名单不会自动撤销已签发的网关授权。
+
 ## 跨设备交接预检
 
 同步发布工作台、web/dispatch.js、web/dispatch.css、web/connect.js 和 deploy/bridge.js，并更新各设备的 deploy/directories.py，重启目录助手。仅在已授权的项目目录内检查。助手读取同级已登记的关联工作树，最多展示 12 个。近期回复中的提交号或目录名只作为匹配提示，不改项目绑定。独立执行工作树无法核实时暂停交接。

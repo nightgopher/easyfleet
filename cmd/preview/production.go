@@ -39,7 +39,8 @@ type repoResult struct {
 	URL     string     `json:"url,omitempty"`
 }
 type listing struct {
-	Product json.RawMessage `json:"product,omitempty"`
+	GrantStatus string          `json:"grantStatus,omitempty"`
+	Product     json.RawMessage `json:"product,omitempty"`
 	repoResult
 	Git     *checkout `json:"git,omitempty"`
 	Path    string    `json:"path"`
@@ -49,6 +50,7 @@ type listing struct {
 	Virtual bool      `json:"virtual"`
 }
 type directoryJob struct {
+	Grant   *grantJob       `json:"grant,omitempty"`
 	Product *productRequest `json:"product,omitempty"`
 	repoAction
 	Inspect bool     `json:"inspect,omitempty"`
@@ -186,7 +188,8 @@ func (b *broker) worker(w http.ResponseWriter, r *http.Request) {
 		}
 	case "/_directories/result":
 		var v struct {
-			Product json.RawMessage
+			Product     json.RawMessage
+			GrantStatus string
 			repoResult
 			ID    string
 			Path  string
@@ -201,7 +204,9 @@ func (b *broker) worker(w http.ResponseWriter, r *http.Request) {
 		if ok {
 			j := value.(*directoryJob)
 			var data *listing
-			if j.Product != nil {
+			if j.Grant != nil {
+				data = &listing{GrantStatus: v.GrantStatus}
+			} else if j.Product != nil {
 				if len(v.Product) > 0 && len(v.Product) <= 65536 {
 					data = &listing{Product: v.Product}
 				}
@@ -308,6 +313,10 @@ func production(mc http.Handler) http.Handler {
 				}
 				if post && sub == "/meetings" {
 					meetings(w, r, mc)
+					return
+				}
+				if post && sub == "/project-model" {
+					pool.grants(w, r, mc, localGrant)
 					return
 				}
 				if post && sub == "/knowledge" {

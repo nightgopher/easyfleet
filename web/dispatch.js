@@ -477,9 +477,63 @@ const dispatch = (() => {
     }
     reload()
   }
+  function modelDialog(p){
+    if(!ownProject(p))return
+    const {dialog,body,status}=quietDialog(p.title+' · 模型授权')
+    body.className='modelGrant'
+    let revision=0,working=false
+    const fmt=n=>n.toLocaleString('zh-CN')
+    const states={configured:'已写入配置',restarted:'已重启服务',offline:'设备或助手不可用',pending:'待同步',cleared:'已清除'}
+    async function update(action='status',fields={}){
+      if(working)return
+      working=true
+      status.textContent=action==='status'?'正在核对 Magpie 和设备…':'正在更新项目授权…'
+      for(const b of body.querySelectorAll('button,input,select'))b.disabled=true
+      try{
+        const v=await call('/project-model',{project:p.id,action,revision,...fields})
+        if(!dialog.open)return
+        revision=v.revision
+        const name=v.drift?'配置不一致':v.enabled?'已启用':revision?'已撤销':'未启用'
+        const quota=v.enabled?'<div class="modelUsage"><b>'+esc(v.model)+'</b><progress aria-label="今日用量" value="'+v.used+'" max="'+v.daily+'"></progress>今日已用 '+fmt(v.used)+' / '+fmt(v.daily)+' Tokens<small>按网关当地时间每日重置，含缓存读取。</small></div>':''
+        const form=v.enabled||v.drift?'':'<form><label>调用模型<select name="model">'+v.models.map((m,i)=>option(m,m,!i)).join('')+'</select></label>'+
+          '<label>每日 Tokens 上限<input name="daily" type="number" required min="1" max="20000000" step="1" value="100000"></label>'+
+          '<small>为项目签发独立授权，自动同步到下方在线设备。模型调用可能产生费用。</small><button class="primary">启用并同步</button></form>'
+        const devices=v.devices.map(d=>{
+          const canSync=revision>0&&!v.drift&&d.status!=='offline'
+          return '<div class="modelDevice"><span>'+esc(deviceName(d.daemon))+'</span><small>'+(!revision&&d.status==='pending'?'可同步':states[d.status])+'</small>'+
+            (canSync?'<button data-peer="'+esc(d.daemon)+'">'+(v.enabled?'同步':'清除配置')+'</button>':'')+'</div>'
+        }).join('')
+        body.innerHTML='<div class="section"><b>Magpie · '+name+'</b><button data-refresh>刷新</button></div>'+quota+form+
+          (v.drift?'<p>网关授权和保存的配置不一致，已暂停同步。请核对后撤销并重新启用。</p>':'')+
+          '<strong>关联设备</strong>'+(devices||'<small>暂未绑定设备，可在「设备目录」关联后同步。</small>')+
+          '<details><summary>服务如何使用授权</summary><p>服务启动时加载以下文件。已登记的服务会在同步后重启，其他服务需自行加载。请勿将文件提交到仓库。</p><code>~/.config/easyfleet/project-models/'+esc(p.id)+'.env</code></details>'+
+          (v.enabled||v.drift?'<button class="revoke" data-revoke>撤销项目授权</button>':'')
+        status.textContent=action==='revoke'?'网关授权已撤销。离线设备的旧凭据已失效。':
+          action!=='status'&&v.devices.some(d=>d.status==='pending'||d.status==='offline')?'部分设备尚未确认配置，可在上线后单独同步。':''
+        const formEl=body.querySelector('form')
+        if(formEl)formEl.onsubmit=e=>{
+          e.preventDefault()
+          update('enable',{model:formEl.elements.model.value,daily:formEl.elements.daily.valueAsNumber})
+        }
+        for(const b of body.querySelectorAll('[data-peer]'))b.onclick=()=>update('sync',{daemon:b.dataset.peer})
+        const revoke=body.querySelector('[data-revoke]')
+        if(revoke)revoke.onclick=()=>{
+          if(confirm('撤销「'+p.title+'」的模型授权？所有设备将停止使用此项目凭据，个人授权不受影响。'))update('revoke')
+        }
+      }catch(e){
+        body.innerHTML='<button data-refresh>重新核对</button>'
+        status.textContent=e.status===403?'仅获准的私有项目所有者可管理模型授权。':action==='status'?e.message:'未确认操作结果，请重新核对授权和设备状态。'
+      }finally{
+        working=false
+        const b=body.querySelector('[data-refresh]')
+        if(b)b.onclick=()=>update()
+      }
+    }
+    update()
+  }
   function projectList(){return '<div id="projectList">'+projects.map(p=>{
         const chats=visibleSessions().filter(s=>s.project_id===p.id&&!pref(s).hidden)
-        return '<section class="box"><div class="section"><b>'+esc(p.title)+'</b><button data-startproject="'+esc(p.id)+'">'+icon('plus')+'新对话</button></div><small>'+(p.visibility==='private'?'私有项目':'工作区项目')+' · '+chats.length+' 个对话</small>'+(p.visibility==='private'?'<button data-copies="'+esc(p.id)+'">'+icon('folder')+'设备目录</button>':'')+'<div class="versions" data-proj="'+esc(p.id)+'"></div>'+chats.map(s=>'<button class="projectChat" data-session="'+esc(s.id)+'">'+icon('messages-square')+esc(caption(s))+'</button>').join('')+'</section>'
+        return '<section class="box"><div class="section"><b>'+esc(p.title)+'</b><button data-startproject="'+esc(p.id)+'">'+icon('plus')+'新对话</button></div><small>'+(p.visibility==='private'?'私有项目':'工作区项目')+' · '+chats.length+' 个对话</small>'+(p.visibility==='private'?'<button data-copies="'+esc(p.id)+'">'+icon('folder')+'设备目录</button>':'')+(ownProject(p)?'<button data-modelgrant="'+esc(p.id)+'">模型授权</button>':'')+'<div class="versions" data-proj="'+esc(p.id)+'"></div>'+chats.map(s=>'<button class="projectChat" data-session="'+esc(s.id)+'">'+icon('messages-square')+esc(caption(s))+'</button>').join('')+'</section>'
       }).join('')+'</div>'}
   let projectDraft=null,saveProjectDraft=null
   function loginLink(){
@@ -596,12 +650,13 @@ const dispatch = (() => {
       '<label>关联设备<select name="daemon">'+option('','暂不绑定目录',true)+machines.map(r=>option(r.daemon_id,host(r),false)).join('')+'</select></label>'+
       '<div id="folders" hidden></div>'+
       '<label>项目名称<input required name="title" maxlength="100" placeholder="输入名称，或选择文件夹自动填写"></label>'+
+      '<label class="modelChoice"><input type="checkbox" name="configureModel">创建后配置 Magpie 模型授权</label>'+
       '<small>保存在 Multica 私有项目中</small><button class="primary" type="submit">创建私有项目</button></form>'
     for(const el of view.querySelectorAll('.versions'))projectStatus(projectByID(el.dataset.proj),el)
     const form=$('#projectForm'),daemon=form.elements.daemon,titleBox=form.elements.namedItem('title')
     const pane=$('#folders'),submit=form.querySelector('[type=submit]')
     let chosen=null,auto='',saving=false
-    saveProjectDraft=()=>{projectDraft={name:titleBox.value,daemon:daemon.value,chosen,auto}}
+    saveProjectDraft=()=>{projectDraft={name:titleBox.value,daemon:daemon.value,chosen,auto,configure:form.elements.configureModel.checked}}
     const fill=name=>{
       if(!titleBox.value||titleBox.value===auto){auto=name.slice(0,100);titleBox.value=auto}
     }
@@ -636,6 +691,8 @@ const dispatch = (() => {
       update()
     }
     $('#projectList').onclick=e=>{
+      const grant=e.target.closest('[data-modelgrant]')
+      if(grant)return modelDialog(projectByID(grant.dataset.modelgrant))
       const key=e.target.closest('[data-copies]')?.dataset.copies
       const p=projectByID(key)
       if(p?.visibility==='private')manageCopies(p,machines)
@@ -654,6 +711,7 @@ const dispatch = (() => {
       if(daemon.value)startBrowse()
     }
     if(projectDraft){
+      form.elements.configureModel.checked=!!projectDraft.configure
       titleBox.value=projectDraft.name
       auto=projectDraft.auto
       if(projectDraft.daemon){
@@ -686,7 +744,11 @@ const dispatch = (() => {
         const created=await call('/projects',payload)
         if(!created.id||created.workspace_id!==workspace.id)throw Error('请刷新检查项目')
         await loadProjects()
-        if(form.isConnected){projectDraft=null;projectPage()}
+        if(form.isConnected){
+          const configure=form.elements.configureModel.checked
+          projectDraft=null;projectPage()
+          if(configure)modelDialog(projectByID(created.id))
+        }
         toast('已创建项目 · '+payload.title)
       }catch(e){toast(e.message)}finally{saving=false;if(form.isConnected)update()}
     }
