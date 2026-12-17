@@ -113,6 +113,12 @@ multica --profile easyfleet runtime profile create --runtime-type pi --command-n
 
 ## 专家中心和会议服务（Mini）
 
+- 专家中心 → 项目与 Quiet 资料 → 按需引用。新建专家默认开启，已有配置默认保留全量引用。先部署 experts.py 并重新加载会议服务，再更新网页。Multica 已绑定的会话沿用绑定时的配置，改动后从专家中心发起新会话。
+- 长期偏好用于每轮都需要遵守的简短规则。项目事实保留在 Quiet 原文，经验可直接勾选 agent-lessons 中的笔记。专家配置只保存来源 ID，不复制知识库。Mini 对话和 Multica 专家请求仍可能在历史记录中保留已引用的内容。
+- 浏览器从所选私有项目和设备读取最多六份预览（长文通常仅文末 2400 字），用当前问题的中文相邻字对和英文单词匹配标题与段落。每份最多一段，总计最多三段，每段最多 300 字。与长期偏好或其他命中段落相同的内容去重，手动引用同一 ID 优先。无匹配不附加，读取失败暂停发送。重要规则不要只放在按需摘录里。
+- 普通开发对话、Skill 加载、会议自动纪要和知识库全文搜索不经过这一步。没有新增后台写入，也没有向量服务依赖。回归用合成数据运行 node --test tests/expert-recall.test.cjs、node tests/experts.browser.cjs 和 python3 -m unittest discover -s tests -p 'experts_test.py'。
+
+
 - 在 `#roles` 新建或配置专家，在 `#agent` 选择专家。Mini 的 Pi 讨论不使用工具，续聊引用最近 20 条消息。配置和对话按用户保存在运行目录的 experts 下，备份时保留该目录。选择设备上的 Pi 或 EasyAgent 会通过 Multica 建立独立会话，沿用对应工具的执行权限。
 - 开启飞书参会的专家共用 easyagent 助手。粘贴邀请后需确认入会。
 

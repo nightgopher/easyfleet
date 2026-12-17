@@ -6,7 +6,10 @@ const path=require('node:path')
  try{
  const p=await browser.newPage({serviceWorkers:'block',viewport:{width:1220,height:800}})
  p.setDefaultTimeout(4000)
- let joined=0,last=[]
+ let joined=0,last=[],refs=[],reads=0
+ const docs=['交付进度','进度副本','部署手册','开发','交付清单','交付计划','未授权'].map((title,i)=>({
+   id:'q-'+i,title,revision:'v'+i,text:['项目进度已确认','项目进度已确认','部署域名','无关段落\n\n交付流程','交付验收','交付说明','交付秘密'][i]
+ }))
  const roles=[{id:'meeting',name:'会议专家',badge:'会议',runtime:'mini',prompt:'会议纪要',meeting:true,auto:true,minutes:90,sources:[],rev:0}]
 
  const errors=[]
@@ -18,15 +21,25 @@ const path=require('node:path')
   const body=req.postDataJSON()
   let value=({'/api/status':{GeneratedAt:new Date(),Devices:[],Alerts:[]},'/api/jobs':[], '/dispatch/me':{id:'u'},'/dispatch/workspaces':[{slug:'easyfleet',id:'w'}],'/dispatch/runtimes':[{name:'Fleet Product (Mac)',id:'r',profile_id:'x',daemon_id:'mac',workspace_id:'w',owner_id:'u',provider:'pi',status:'online'}],'/dispatch/agents':[],'/dispatch/chat/sessions':[],'/dispatch/projects':{projects:[{title:'测试工程',creator_id:'u',visibility:'private',workspace_id:'w',id:'pr'}]}})[x]||{}
 
+  if(x==='/dispatch/product'){
+    reads++
+    assert.equal(body.project,'pr')
+    assert.equal(body.daemon,'mac')
+    if(body.action==='browse')value={product:{rows:docs.map(d=>({id:d.id,name:d.title})),total:docs.length}}
+    else {
+      assert(!body.items.includes('q-6'))
+      value={product:{docs}}
+    }
+  }
   if(x==='/dispatch/meetings'){
     switch(body.action){
-    case 'expert-list':case 'experts': value={roles,models:['magpie/test']};break
+    case 'expert-list':case 'experts': value={roles,selectiveSupported:true,models:['magpie/test']};break
     case 'expert-save': {
       const role={...body.profile,id:'custom',rev:1}
       roles.push(role);value={role,roles};break
     }
     case 'expert-read': value={phase:'done',messages:last};break
-    case 'expert-chat':last=[{role:'user',text:body.text},{role:'assistant',text:'已完成测试'}];value={phase:'running'};break
+    case 'expert-chat':refs.push(body.refs);last=[{role:'user',text:body.text},{role:'assistant',text:'已完成测试'}];value={phase:'running'};break
     case 'list':value={ready:true,jobs:[],participants:roles};break
     case 'join':joined++
     }
@@ -41,6 +54,14 @@ const path=require('node:path')
  await p.fill('[name=prompt]','整理交付问题')
  await p.fill('[name=memory]','先说结论')
  await p.selectOption('[name=model]','magpie/test')
+ assert.equal(reads,0)
+ assert(await p.isChecked('[name=selective]'))
+ await p.selectOption('[name=project]','pr')
+ await p.selectOption('[name=daemon]','mac')
+ await p.click('#expertPick')
+ for(const d of docs.slice(0,6))await p.getByRole('checkbox',{name:d.title,exact:true}).check()
+ await p.getByRole('button',{name:'添加到配置'}).click()
+ await p.waitForSelector('#roleSources input')
  await p.check('[name=meeting]')
  await p.selectOption('[name=minutes]','30')
  await p.uncheck('[name=auto]')
@@ -60,6 +81,16 @@ const path=require('node:path')
  assert.equal(await p.inputValue('#expertComposer textarea'),'项目进度')
  await p.click('#expertComposer .primary')
  await p.getByText('已完成测试',{exact:true}).waitFor()
+ assert.equal(refs[0],'交付进度 · v0\n项目进度已确认')
+ for(const q of ['帮我改按钮颜色','交付','流程']){
+   await p.fill('#expertComposer textarea',q)
+   await p.click('#expertComposer .primary')
+   await p.getByText(q,{exact:true}).waitFor()
+ }
+ assert.equal(refs[1],'')
+ assert.equal(refs[2].split('\n\n').length,3)
+ assert(!refs[2].includes('秘密'))
+ assert.equal(refs[3],'开发 · v3\n交付流程')
  await p.fill('#expertComposer textarea','帮我参加 123 456 789 会议，重点关注产品计划')
  await p.click('#expertComposer .primary')
  await p.waitForSelector('#meetForm')

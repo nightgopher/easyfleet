@@ -50,7 +50,8 @@ def profile(raw, old, available):
     if raw.get('minutes') not in (30,60,90,120,180,240):
         raise ValueError('请重新选择时长')
     return dict(out,id=old['id'] if old else secrets.token_hex(10),rev=old['rev']+1 if old else 1,
-                sources=items,minutes=raw['minutes'],meeting=raw.get('meeting') is True,
+                sources=list(dict.fromkeys(items)),selective=raw.get('selective') is True,
+                minutes=raw['minutes'],meeting=raw.get('meeting') is True,
                 auto=raw.get('auto') is True)
 
 
@@ -99,7 +100,7 @@ def handle(owner,req,ctx):
     if action=='expert-list':
         return dict(roles=[dict(id=r['id'],name=r['name']) for r in roles])
     if action=='experts':
-        return dict(roles=roles,models=models(home))
+        return dict(roles=roles,models=models(home),selectiveSupported=True)
     if action=='expert-bind' or action=='expert-get':
         link=base/'links.json'
         links=read(link,{})

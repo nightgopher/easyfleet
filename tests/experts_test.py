@@ -30,6 +30,15 @@ class Experts(unittest.TestCase):
         self.assertEqual(request('u',dict(action='experts'))['roles'][0]['name'],'产品搭档')
         self.assertEqual(request('another',dict(action='experts'))['roles'][0],self.role)
 
+    def test_scoped_sources(self):
+        config=dict(project='p',daemon='mac',sources=['q-a','q-a'])
+        r=self.save(**config,selective=True)['role']
+        self.assertEqual(r['sources'],['q-a'])
+        self.assertTrue(r['selective'])
+        self.assertFalse(request('another',dict(action='experts'))['roles'][0]['sources'])
+        self.role=r
+        self.assertFalse(self.save(selective=False)['role']['selective'])
+
     def test_limits(self):
         for props in [dict(name=' '),dict(prompt=''),dict(model='unknown'),dict(minutes=241),
                       dict(sources=['q-a']),dict(name='会议专家'),dict(id='../etc')]:
