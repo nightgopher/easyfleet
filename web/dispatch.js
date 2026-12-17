@@ -1519,7 +1519,8 @@ const dispatch = (() => {
       recent&&recent!==goal&&excerpt(recent.content?.split('\n\n---\n')[0])?'## 最近要求\n'+excerpt(recent.content.split('\n\n---\n')[0]):'',
       progress&&excerpt(progress.content)?'## 最近进展（摘录，待核对）\n'+excerpt(progress.content):progress?'## 环境\n请在目标设备重新核对工作目录和运行环境。':''].filter(Boolean).join('\n\n')
   }
-  function handoff(once=false){
+  function handoff(once=false,quick=false){
+    if(quick&&(!selected||!live(selected)))return toast('当前工具离线，请使用切换 / 交接')
     if(knowledgeDrafts.has(knowledgeKey()))return toast('请先发送或清除知识引用，再交接')
     if(pickedFiles().length){toast('请先发送或移除附件，再交接');return}
     if(!current||busy||pending?.task_id||readingSession||readError||!threadReady)return
@@ -1546,6 +1547,12 @@ const dispatch = (() => {
       '<label for="nextTask">下一条消息</label><button type="button" id="usePrepared" hidden>编辑默认接手任务</button><textarea id="nextTask" maxlength="16000" rows="2" placeholder="告诉接手的设备要做什么"></textarea>'+
       '<div id="handoffHint" role="status"></div><p id="handoffError" role="alert"></p><button class="primary" id="transferSend"></button></div>'
     const q=s=>d.querySelector('#'+s)
+    if(quick){
+      d.setAttribute('aria-label','切换模型')
+      d.querySelector('strong').textContent='切换模型与思考强度'
+      d.querySelector('.scopeTabs').hidden=true
+      q('nextTask').placeholder='发送后使用新配置'
+    }
     const initialDraft=box.value
     q('nextTask').value=initialDraft
     q('dismiss').onclick=()=>d.close()
@@ -1703,7 +1710,7 @@ const dispatch = (() => {
       if(!models.length)for(const a of agents)if(privatePreset(a,r)&&a.model===m&&a.thinking_level)levels.set(a.thinking_level,levelNames[a.thinking_level]||a.thinking_level)
       if(l&&!levels.has(l))levels.set(l,levelNames[l]||l)
       const field=(key,label,values)=>'<select aria-label="'+label+'" data-'+key+'="'+i+'" '+(x.loading?'disabled':'')+'>'+values+'</select>'
-      return '<div>'+field('tool','接手工具',rs.map(v=>option(v.id,tool(v),v.id===r.id)).join(''))+
+      return '<div>'+(quick?'':field('tool','接手工具',rs.map(v=>option(v.id,tool(v),v.id===r.id)).join('')))+
         field('model','接手模型',option('',r.provider==='zcode'?'请选择模型':'默认模型',!m,r.provider==='zcode')+[...choices].map(v=>option(v,v,v===m)).join(''))+
         (levels.size?field('effort','接手思考强度',option('','默认强度',!l)+[...levels].map(([v,label])=>option(v,label,v===l)).join('')):'')+'</div>'
     }
@@ -1725,11 +1732,11 @@ const dispatch = (() => {
         (restricted?' 含受限或未分类设备，仅发送本条消息。':items.length>1?' 并行发送同一条消息，不带历史。':'')+
         (dest.some(k=>!k)?' 新配置没有原对话记忆。':'')+(items.some(x=>!x.models.length)?' 未获取模型列表，使用已有配置或工具默认值。':'')
       const auto=prepared&&!once&&!q('nextTask').value.trim()
-      q('nextTask').placeholder=auto?prepared:'告诉接手的设备要做什么'
-      q('transferSend').textContent=items.length?(once?'仅本条发给 ':auto?'只读交接到 ':'交接给 ')+items.map(x=>host(x.r)).join('、'):'请选择设备'
+      q('nextTask').placeholder=auto?prepared:quick?'输入下一条消息，发送后使用新配置':'告诉接手的设备要做什么'
+      q('transferSend').textContent=quick?'切换并发送':items.length?(once?'仅本条发给 ':auto?'只读交接到 ':'交接给 ')+items.map(x=>host(x.r)).join('、'):'请选择设备'
       q('usePrepared').hidden=!prepared||once||!!q('nextTask').value.trim()
       const reason=synchronizing?'正在安全同步…':!items.length?'请选择目标设备':versionBlocked?q('handoffError').textContent||q('versionCheck').textContent||'正在核对版本…':
-        invalid||(!once&&dest[0]===origin?'请选择其他设备、工具或模型':
+        invalid||(!once&&dest[0]===origin?(quick?'请选择其他模型或思考强度':'请选择其他设备、工具或模型'):
           needsAck&&!q('acceptVersion')?.checked?'请确认是否使用目标设备上的文件':
           !auto&&!q('nextTask').value.trim()?'请填写接手后要做的事':'')
       q('handoffHint').textContent=reason||(restricted?'受限设备仅发送本条消息，不附带历史摘要。':!q('include').checked&&dest.some(k=>!k)?'新会话仅发送本条消息，未附带历史摘要。':'')
@@ -1737,6 +1744,12 @@ const dispatch = (() => {
     }
     function draw(){
       q('stay').setAttribute('aria-pressed',String(!once));q('temporary').setAttribute('aria-pressed',String(once))
+      if(quick){
+        const [item]=picked.values()
+        q('devicesForTurn').innerHTML='<section class="handoffDevice selected modelFields">'+configFields(item,devices.indexOf(machine(item.r)),[item.r])+'</section>'
+        update()
+        return
+      }
       q('devicesForTurn').innerHTML=devices.map((key,i)=>{
         const rs=candidates.filter(r=>machine(r)===key),item=picked.get(key),r=item?.r||rs[0]
         return '<div class="handoffDevice'+(item?' selected':'')+'"><button data-pick="'+i+'" aria-pressed="'+!!item+'" '+(!permitted(r)?'disabled':'')+'>'+icon('monitor')+esc(host(r))+'<small>'+(!permitted(r)?'项目目录未匹配':key===machine(selected||{})?'当前设备':'在线')+'</small>'+icon(item?'circle-check':'plus')+'</button>'+
@@ -1778,7 +1791,7 @@ const dispatch = (() => {
     q('devicesForTurn').onchange=e=>{
       const el=e.target,item=picked.get(devices[el.dataset.tool??el.dataset.model??el.dataset.effort])
       if(el.hasAttribute('data-tool'))selectTool(candidates.find(x=>x.id===el.value))
-      else if(el.hasAttribute('data-model')){item.m=el.value;item.l=''}
+      else if(el.hasAttribute('data-model')){item.m=el.value;if(!quick||!supported(item).some(v=>v.value===item.l))item.l=''}
       else item.l=el.value
       edited=false;q('include').checked=false;draw()
     }
@@ -1844,14 +1857,20 @@ const dispatch = (() => {
         if(epoch!==turn)return
         sent=true;box.value=failed.length?text:''
         d.close()
-        record((once?'临时委派':'切换设备')+' → '+items.map(x=>host(x.r)).join('、'),failed.length?'有未确认的发送':'已提交')
+        record((once?'临时委派':quick?'切换模型':'切换设备')+' → '+items.map(x=>host(x.r)).join('、'),failed.length?'有未确认的发送':'已提交')
         go('agent',root)
         if(defaultError)toast('本条已发送，默认设备未确认，请刷新核对')
         if(failed.length)toast(failed.map(x=>host(x.r)).join('、')+' 未确认，请先核对记录，不要重复发送')
       }catch(e){error.textContent=e.message+'。请核对会话后再试。'}
       finally{busy=false;if(epoch===turn&&!submitted){lock(false);draw();controls();read(epoch)}}
     }
+    if(quick){
+      selectTool(selected)
+      const item=picked.get(machine(selected))
+      item.m=model;item.l=effort
+    }
     draw();d.showModal()
+    if(quick)checkVersions()
   }
   // Session organisation belongs to this browser profile, scoped by account.
   const prefKey=()=> 'fleet.library.'+user?.id+'.'+workspace?.id
@@ -2383,6 +2402,7 @@ const dispatch = (() => {
   }
   const levels=()=>catalog.find(m=>m.id===model)?.thinking?.supported_levels||[]
   const picker=(key,label,items,i)=>'<label class="choice" data-caption="'+esc(label)+'" title="'+esc(label)+'">'+icon(i)+'<select aria-label="'+esc(label)+'" id="'+key+'"'+(current||busy||infraDraft&&['project','machine'].includes(key)?' disabled':'')+'>'+items+'</select>'+(!current?icon('chevron-down'):'')+'</label>'
+  const modelAction=(id,label,value,symbol)=>'<button class="choice modelAction" data-caption="'+label+'" title="切换'+label+'" type="button" id="'+id+'">'+icon(symbol)+'<span class="truncate">'+esc(value)+'</span>'+icon('chevron-down')+'</button>'
   function controls(){
     if(!$('#choices'))return
     const discuss=$('#productDiscuss')
@@ -2420,8 +2440,8 @@ const dispatch = (() => {
     $('#choices').innerHTML=picker('machine','执行设备',(!current&&policy?Object.entries(modes).map(([v,label])=>option('@'+v,label,mode===v)).join(''):'')+machines.map(r=>option(machine(r),host(r)+(!live(r)?' · 离线':dirs().length&&!localDir(r)?' · 未关联':''),!auto()&&machine(r)===machine(selected),!live(r))).join('')+monitorOnly,'monitor')+
       picker('runtime','执行工具',list.map(r=>option(r.id,tool(r)+(live(r)?'':' · 离线'),r===selected,!live(r))).join(''),'panels-top-left')+
       (!current?'<button type="button" id="modelOptions" aria-label="模型与思考强度" aria-expanded="'+($('#choices').dataset?.expanded==='true')+'">'+icon('cpu')+'<span class="truncate">'+esc(model||'模型设置')+'</span>'+icon('chevron-down')+'</button>':'')+
-      picker('model','模型',(selected.provider==='zcode'?option('','请选择模型',!model,true):option('','默认模型',!model))+models.map(m=>option(m.id,m.id,m.id===model)).join(''),'cpu')+
-      (options.length||effort?picker('effort','思考强度',option('','默认强度',!effort)+(!options.some(l=>l.value===effort)&&effort?option(effort,levelNames[effort]||effort,true):'')+options.map(l=>option(l.value,levelNames[l.value]||l.label,l.value===effort)).join(''),'sparkles'):'')+
+      (current?modelAction('switchModel','模型',model||'默认模型','cpu'):picker('model','模型',(selected.provider==='zcode'?option('','请选择模型',!model,true):option('','默认模型',!model))+models.map(m=>option(m.id,m.id,m.id===model)).join(''),'cpu'))+
+      (current&&effort?modelAction('switchEffort','思考强度',levelNames[effort]||effort,'sparkles'):!current&&options.length?picker('effort','思考强度',option('','默认强度',!effort)+(!options.some(l=>l.value===effort)&&effort?option(effort,levelNames[effort]||effort,true):'')+options.map(l=>option(l.value,levelNames[l.value]||l.label,l.value===effort)).join(''),'sparkles'):'')+
       picker('project','关联项目',option('','临时工作区',!projectID)+projects.map(p=>option(p.id,p.title,p.id===projectID)).join('')+(projectID&&!projectByID(projectID)?option(projectID,'项目不可用',true,true):'')+(!current?option('new','＋ 新建项目',false):''),'database')+
       (current?'<button type="button" id="changeTarget" title="换设备、工具或模型继续本次对话">切换 / 交接</button><button type="button" id="delegate" title="临时指定一台或多台设备">@ 仅本条</button>':'<button type="button" aria-label="刷新模型" title="刷新模型" id="reloadModels">'+icon('refresh-cw')+'</button>')
     if($('#modelOptions'))$('#modelOptions').onclick=e=>{
@@ -2457,6 +2477,7 @@ const dispatch = (() => {
     if($('#reloadModels'))$('#reloadModels').onclick=()=>discover(true)
     if(typeof window!=='undefined')window.fleetMobile?.sync()
     if($('#changeTarget'))$('#changeTarget').onclick=()=>handoff(false)
+    for(const el of [$('#switchModel'),$('#switchEffort')])if(el)el.onclick=()=>handoff(false,true)
     if($('#delegate'))$('#delegate').onclick=()=>handoff(true)
     state()
   }
@@ -2500,10 +2521,10 @@ const dispatch = (() => {
     const btn=$('#submitTask')
     if(!btn)return
     const stop=!!pending?.task_id
-    for(const el of [$('#changeTarget'),$('#delegate')])if(el){
+    for(const el of [$('#changeTarget'),$('#delegate'),$('#switchModel'),$('#switchEffort')])if(el){
       el.disabled=busy||stop||readingSession||!!readError||!threadReady
       el.title=el.disabled?(stop?'本轮结束后可以切换':'等待会话同步'):
-        el.id==='delegate'?'临时指定一台或多台设备':'换设备、工具或模型继续本次对话'
+        el.classList.contains('modelAction')?'切换模型与思考强度':el.id==='delegate'?'临时指定一台或多台设备':'换设备、工具或模型继续本次对话'
     }
     const reason=blocked()
     showRoute()

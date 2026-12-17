@@ -330,3 +330,11 @@ dialog.quietDialog{width:min(570px,94vw);max-height:88dvh;margin:auto;padding:22
 .preflight button,#usePrepared{color:var(--accent);font-weight:600;font-size:13px;padding:4px 8px}
 .preflight button{display:block;border:1px solid var(--accent);margin-top:6px}
 #usePrepared{margin-left:6px}
+
+#choices .modelAction{font-size:12px;line-height:19px;max-width:min(220px,100%);padding:5px 23px 5px 27px;color:var(--ink);background:var(--wash);border:1px solid var(--line);border-radius:8px}
+#choices .modelAction:hover{border-color:var(--accent)}
+#settingsFields #choices .modelAction{max-width:100%;font-size:16px;padding:0 24px 0 8px;text-align:right}
+.transfer .scopeTabs[hidden]{display:none}
+.transfer .modelFields div{flex-wrap:wrap;padding-top:12px}
+.transfer .modelFields select:first-child{flex:3 1 210px}
+.transfer .modelFields select:last-child{min-width:105px}
