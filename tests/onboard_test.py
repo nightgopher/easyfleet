@@ -32,7 +32,7 @@ class Onboard(unittest.TestCase):
         path=self.root/'kit.zip'
         load('build_onboard').build(path)
         with zipfile.ZipFile(path) as kit:
-            self.assertEqual(len(kit.namelist()),6)
+            self.assertEqual(len(kit.namelist()),7)
             for item in kit.infolist():
                 self.assertNotIn('key',item.filename)
                 if item.filename.endswith('.command'):

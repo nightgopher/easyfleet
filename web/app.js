@@ -15,7 +15,18 @@ const dot=b=>'<i class="dot '+(b?'on':'')+'"></i>'
 const tile=n=>'<span class="tile">'+icon(n)+'</span>'
 const gb=b=>(b/1073741824).toFixed(1)+' GiB'
 function toast(s){clearTimeout(timer);$('#toast').textContent=s;$('#toast').hidden=false;timer=setTimeout(()=>$('#toast').hidden=true,3600)}
-async function api(url,options){let r=await fetch('/api/'+url,options);if(!r.ok)throw Error((await r.text()).trim()||'请求失败');return r.json()}
+let monitorDenied=0
+async function api(url,options){
+ if(window.fleetApiOrigin&&window.fleetRequest){
+  const r=await window.fleetRequest('/monitor/'+url)
+  if(!r.ok){
+   if(r.status===401||r.status===403){monitorDenied=r.status;snap=null;devices=[];jobs=[];chart=null;quotaData=null}
+   throw Error('设备指标需要登录并具备管理权限')
+  }
+  if(url==='status')monitorDenied=0
+  return r.json()
+ }
+ let r=await fetch('/api/'+url,options);if(!r.ok)throw Error((await r.text()).trim()||'请求失败');return r.json()}
 function close(){document.body.className=''}
 function go(p,k=''){close();let h='#'+p+(k?'/'+k:'');if(location.hash===h)route();else location.hash=h}
 function meter(label,v){
@@ -36,6 +47,7 @@ function snapshotLabel(){
  return clock(snap?.GeneratedAt&&Number.isFinite(+t)?t:receivedAt)
 }
 function deviceWarning(){
+ if(monitorDenied)return '<p class="deviceWarning">'+(monitorDenied===401?'请先登录 Multica 查看设备。':'设备监控仅对管理员开放。你可以在智能对话中选择自己的执行设备。')+'</p>'
  if(!offline)return ''
  return '<button class="deviceWarning" data-refresh>' + (snap?'设备同步中断 · 显示 '+snapshotLabel()+' 的快照':'暂时无法获取设备状态')+' · 重试</button>'
 }
@@ -91,20 +103,21 @@ function linuxConfig(peer){
  dialog.showModal()
 }
 function networkSetup(open){
- return '<details id="networkSetup" '+(open?'open':'')+'><summary>新设备接入 · Linux / Mac</summary>'+
-  '<h3>Linux 服务器 · 按需配置</h3>'+
+ return (window.fleetApiOrigin?'<div id="entryActions">'+(monitorDenied?'':'<button type="button" class="primary" data-enroll>＋ 邀请与审批</button>')+'<a href="/easyfleet-mac.zip" download>下载 Mac 接入助手</a></div>':'')+
+  '<details id="networkSetup" '+(open?'open':'')+'><summary>新设备接入 · Linux / Mac</summary>'+
+  (monitorDenied?'':'<h3>Linux 服务器 · 按需配置</h3>'+
   '<p>在可信管理机上运行，需要已验证的目标 SSH 连接、管理员权限和 seoul-tunnel 管理配置。调整访问还需 mini-via-seoul。支持 Ubuntu 22.04 / 24.04、Debian 12 / 13，已有私网配置的机器会停止接入。</p>'+
   '<button type="button" class="primary" data-linux-config>选择接入能力</button>　<button type="button" data-linux-join>复制仅监控命令</button>　<a href="/easyfleet-linux.py" download="easyfleet-linux.py">下载 Linux 接入助手</a>'+
   '<p>在管理机终端粘贴运行，按提示输入 SSH 目标和设备名。命令会下载并校验助手。手动下载后也可运行 <code>python3 ~/Downloads/easyfleet-linux.py</code>。</p>'+
   '<pre id="linuxJoinText" hidden>'+esc(linuxJoin)+'</pre>'+
-  '<p>将安装 Tailscale 和资源采集定时器，每 30 秒上报资源用量。默认只监控，不采集会话。成功后在下方核对设备名称与 CPU、内存、磁盘。</p><hr><h3>Mac 开发机</h3>'+
-  '<p>先加入已获准的私网，准备好 Python 3。解压后双击「开始接入.command」，跟随提示完成授权。已有设备可以先运行「检查状态.command」。</p>'+
+  '<p>将安装 Tailscale 和资源采集定时器，每 30 秒上报资源用量。默认只监控，不采集会话。成功后在下方核对设备名称与 CPU、内存、磁盘。</p><hr>')+'<h3>Mac 开发机</h3>'+
+  '<p>加入私网并启用 Tailscale DNS，打开邀请链接或在接入页申请。准备好 Python 3。解压后双击「开始接入.command」，跟随提示完成授权。已有设备可以先运行「检查状态.command」。</p>'+
   '<a class="primary" href="/easyfleet-mac.zip" download="easyfleet-mac.zip">'+icon('laptop')+'下载 Mac 接入助手</a>'+
   '<ul><li>私网 · 检查工作台，按需备份配置并重启 Clash Verge</li>'+
   '<li>Multica · 安装命令行工具，登录并连接执行端</li>'+
-  '<li>Magpie · 验证模型目录，新机可由可信 Mac 单独授权</li>'+
-  '<li>Quiet · 登录并申请可信设备确认，按需下载 personal-vault</li></ul>'+
-  '<p>未完成的步骤可以重新运行。已有目录不会自动合并。</p>'+
+  '<li>Magpie · 个人设备可选，需单独授权</li>'+
+  '<li>Quiet · 仅个人设备按需启用，不自动同步</li></ul>'+
+  '<p>还没打开工作台？在 Tailscale 设置中启用组网 DNS，或从可信设备接收离线助手。已有目录不会自动合并。</p>'+
   '<a href="/easyfleet-network.py" download="easyfleet-network.py">仅下载私网直连助手</a></details>'
 }
 function rail(){

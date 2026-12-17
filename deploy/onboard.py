@@ -5,8 +5,10 @@ import json
 import os
 from pathlib import Path
 import platform
+import plistlib
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import tarfile
@@ -69,22 +71,50 @@ def network(apply):
             '-o','/dev/null',MULTICA+':17443/health')
         return '专用执行端可达 · 保留现有网络范围'
 
+    site = 'https://easyfleet.hwj123hwj.asia'
+    names = ('easyfleet.hwj123hwj.asia','multica.hwj123hwj.asia')
+    def resolved():
+        try:
+            return all(socket.gethostbyname(name)=='100.64.0.1' for name in names)
+        except OSError:
+            return False
+    if not resolved():
+        ts = Path('/Applications/Tailscale.app/Contents/MacOS/Tailscale')
+        if not ts.is_file():
+            ts = shutil.which('tailscale')
+        if apply and ts and ask('需要组网 DNS。允许启用 Tailscale 下发的 DNS 设置（可能影响其他域名解析）？'):
+            run(ts,'set','--accept-dns=true')
+            for _ in range(6):
+                if resolved():
+                    break
+                time.sleep(1)
+        if not resolved():
+            raise Wait('请连接已获批准的私网并在 Tailscale 中启用组网 DNS，随后重试。')
+    args=('/usr/bin/curl','-q','-fsS','--noproxy','*','--max-time','9')
+    try:
+        info=json.loads(run(*args,site+'/_entry/status'))
+    except (Wait,ValueError):
+        raise Wait('域名已解析，工作台接入服务未响应。请核对私网设备许可和 HTTPS 连接。')
+    if info.get('state') not in ('active','legacy'):
+        if apply:
+            run('/usr/bin/open',site+'/join')
+        raise Wait('请在本机打开邀请链接，或访问 '+site+'/join 申请。批准后再运行「开始接入」。')
     root = HOME/'Library/Application Support/io.github.clash-verge-rev.clash-verge-rev'
-    if root.exists():
+    if apply and root.exists() and ask('是否备份并配置 Clash 私网直连？运行中的 Clash 会重启。'):
         helper = HERE/'easyfleet-network.py'
         run(sys.executable, '-I', helper if helper.exists() else HERE.parent/'web/easyfleet-network.py',
-            *(['--apply'] if apply else []), interactive=True, timeout=65)
-    run('/usr/bin/curl','-q','-fsS','--max-time','8','-o','/dev/null',
-        'https://easyfleet.hwj123hwj.asia/api/status')
-    return '工作台可达' + (' · Clash 规则已加载' if root.exists() else ' · 未安装 Clash，跳过分流')
+            '--apply', interactive=True, timeout=65)
+    return '工作台已放行 · '+info.get('ip','')
 
 
 def install_multica(dest):
     arch = {'arm64':'arm64','x86_64':'amd64'}[platform.machine()]
     with tempfile.TemporaryDirectory() as tmp:
-        archive = Path(tmp)/'cli.tar.gz'
-        download('https://github.com/multica-ai/multica/releases/download/v0.15.1/'
-                 f'multica-cli-0.15.1-darwin-{arch}.tar.gz',archive)
+        archive=HERE/f'multica-{arch}.tar.gz'
+        if not archive.is_file():
+            archive = Path(tmp)/'cli.tar.gz'
+            download('https://github.com/multica-ai/multica/releases/download/v0.15.1/'
+                     f'multica-cli-0.15.1-darwin-{arch}.tar.gz',archive)
         if hashlib.sha256(archive.read_bytes()).hexdigest()!=DIGEST[arch]:
             raise Wait('Multica 安装包校验失败')
         with tarfile.open(archive,'r:gz') as tar:
@@ -278,6 +308,33 @@ def quiet(apply):
     return 'personal-vault 已同步，无待处理冲突'
 
 
+def optional_metrics():
+    label='asia.easyfleet.entry-metrics'
+    plist=HOME/'Library/LaunchAgents'/(label+'.plist')
+    if restricted() or plist.exists() or (plist.parent/'asia.easyfleet.metrics.plist').exists():
+        return
+    info=json.loads(run('/usr/bin/curl','-q','-fsS','--noproxy','*','--max-time','9','https://easyfleet.hwj123hwj.asia/_entry/status'))
+    if info.get('state')!='active' or info.get('kind') not in ('team','mac'):
+        return
+    if not ask('可选，允许登录后每 60 秒向私网工作台上报 CPU、负载、内存、磁盘和运行时长汇总？不含文件和进程。'):
+        return
+    target=HOME/'.local/share/easyfleet/entry-metrics.py'
+    content=(HERE/'mac_metrics.py').read_bytes()
+    if not target.exists():
+        put(target,content)
+    if target.is_symlink() or target.read_bytes()!=content:
+        raise Wait('已有采集程序，保留原样。')
+    args=[sys.executable,'-I','-B',str(target),'https://easyfleet.hwj123hwj.asia/_entry/metrics']
+    run(*args)
+    put(plist,plistlib.dumps(dict(Label=label,ProgramArguments=args,StartInterval=60,RunAtLoad=True)),0o600)
+    try:
+        run('/bin/launchctl','bootstrap','gui/'+str(os.getuid()),plist)
+    except Wait:
+        plist.unlink()
+        raise
+    print('基础监控已开启。可在登录项中关闭。')
+
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--apply',action='store_true')
@@ -295,6 +352,11 @@ def main():
         return
     failed=[]
     for name,fn in [('私网',network),('Multica',multica),('Magpie',magpie),('Quiet',quiet)]:
+        if failed:
+            break
+        if name in ('Magpie','Quiet'):
+            if not apply or not ask('可选，仅限本人设备。继续配置个人'+name+'？同事设备请直接回车。'):
+                continue
         print('\n检查 '+name,flush=True)
         try:
             print('✓',fn(apply))
@@ -303,7 +365,12 @@ def main():
             print('·',str(exc) if isinstance(exc,Wait) else '未完成，请检查应用版本和网络后重试')
     if failed:
         sys.exit('待处理 · '+'、'.join(failed)+'。完成授权后可再次运行。')
-    print('接入检查通过')
+    if apply:
+        try:
+            optional_metrics()
+        except (Wait,OSError,ValueError,subprocess.SubprocessError):
+            print('未能配置可选监控，不影响工作台接入。')
+    print('接入检查通过。请打开 EasyFleet，在智能对话中核对执行工具，再选择项目。')
 
 
 if __name__=='__main__':

@@ -107,3 +107,13 @@ func save(path string, rows []Sample) error {
 	}
 	return os.Rename(f.Name(), path)
 }
+
+// ReceiveEnrolled stores only aggregate metrics for the verified node from the entry gateway.
+func ReceiveEnrolled(w http.ResponseWriter, r *http.Request, id string) {
+	path := peerFile(id)
+	if path == "" || id == os.Getenv("FLEET_SAMPLE_ID") {
+		w.WriteHeader(403)
+		return
+	}
+	receive(w, r, path)
+}

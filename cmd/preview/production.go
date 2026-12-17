@@ -250,10 +250,38 @@ func production(mc http.Handler) http.Handler {
 		}
 		p := r.URL.Path
 		switch r.Host {
+		case "fleet-enroll":
+			if r.URL.RawQuery == "" {
+				switch p {
+				case "/_entry/metrics":
+					serveEntry(w, r, "metrics")
+					return
+				case "/_entry/check":
+					serveEntry(w, r, "check")
+					return
+				case "/_entry/status":
+					serveEntry(w, r, "status")
+					return
+				case "/_entry/join":
+					serveEntry(w, r, "join")
+					return
+				}
+			}
 		case "fleet-workbench":
 			w.Header().Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; frame-src "+*apiOrigin+"; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
 			if r.Method == "GET" || r.Method == "HEAD" {
 				switch p {
+				case "/easyfleet-mac.zip":
+					// A bundled offline kit can take longer than the API deadline over a relay.
+					_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(10 * time.Minute))
+					files.ServeHTTP(w, r)
+					return
+				case "/join":
+					http.ServeFile(w, r, "web/join.html")
+					return
+				case "/join.js", "/enroll.js", "/join.css":
+					files.ServeHTTP(w, r)
+					return
 				case "/fleet-config.js":
 					w.Header().Set("Content-Type", "application/javascript")
 					s, _ := json.Marshal(*apiOrigin)
@@ -292,6 +320,16 @@ func production(mc http.Handler) http.Handler {
 				sub := strings.TrimPrefix(p, "/_fleet/dispatch")
 				r.URL.Path = "/dispatch" + sub
 				post := r.Method == "POST" && r.Header.Get("Origin") == *apiOrigin && r.Header.Get("X-CSRF-Token") != ""
+				if sub == "/enroll" && post {
+					if requireOwner(w, r, mc) != "" {
+						serveEntry(w, r, "admin")
+					}
+					return
+				}
+				if strings.HasPrefix(sub, "/monitor/") {
+					ownerMetrics(w, r, mc, sub)
+					return
+				}
 				if attachmentRequest(w, r, mc, post) {
 					return
 				}
