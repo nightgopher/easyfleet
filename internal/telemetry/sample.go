@@ -1,8 +1,9 @@
-// Package telemetry stores aggregate samples from the single gateway-bound Mac.
+// Package telemetry stores aggregate samples from the bound Mac and enrolled Linux peers.
 package telemetry
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -35,8 +36,13 @@ func (s Sample) valid() bool {
 var mu sync.Mutex
 
 func Read(id string) []Sample {
-	path := os.Getenv("FLEET_SAMPLE_FILE")
-	if path == "" || id == "" || id != os.Getenv("FLEET_SAMPLE_ID") {
+	if id != "" && id == os.Getenv("FLEET_SAMPLE_ID") {
+		return read(os.Getenv("FLEET_SAMPLE_FILE"))
+	}
+	return read(peerFile(id))
+}
+func read(path string) []Sample {
+	if path == "" {
 		return nil
 	}
 	b, err := os.ReadFile(path)
@@ -62,16 +68,19 @@ func Receive(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	receive(w, r, path)
+}
+func receive(w http.ResponseWriter, r *http.Request, path string) {
 	var s Sample
 	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048))
 	d.DisallowUnknownFields()
-	if d.Decode(&s) != nil || !s.valid() {
+	if d.Decode(&s) != nil || d.Decode(new(any)) != io.EOF || !s.valid() {
 		http.Error(w, "invalid sample", 400)
 		return
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	rows := Read(id)
+	rows := read(path)
 	s.At = time.Now().UTC()
 	if len(rows) > 0 && s.At.Sub(rows[len(rows)-1].At) < 10*time.Second {
 		w.WriteHeader(429)

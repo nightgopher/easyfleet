@@ -1473,7 +1473,7 @@ const dispatch = (() => {
   function badge(d){
     if(!enabled||problem||!d.Online||!workspace)return ''
     const matches=runtimes.filter(r=>onDevice(r,d))
-    return matches.some(live)?' · <span class="connected">已接入调度</span>':matches.length?' · 工具离线':' · 仅监控'
+    return matches.some(live)?' · <span class="connected">已接入调度</span>':matches.length?' · 工具离线':d.Access?.unknown?' · 配置待核对':d.Access?.sources?.length||d.Access?.services?.length?' · 已配置访问':' · 仅监控'
   }
   // A thread owns a stable URL. Each private Multica agent retains its native session.
   let links={},threadReady=false,timeline=[],handoffDialog,activeTasks=[]
@@ -2430,7 +2430,7 @@ const dispatch = (() => {
     if(!selected&&current){$('#choices').innerHTML='<button type="button" id="changeTarget">交接到在线设备</button>';$('#changeTarget').onclick=()=>handoff(false);window.fleetMobile?.sync();state();return}
     if(!selected){if($('#mobileSettings'))$('#mobileSettings').textContent='暂无设备';$('#choices').textContent='没有可用的执行设备';state();return}
     const monitorOnly=online().filter(d=>!runtimes.some(r=>onDevice(r,d)))
-      .map(d=>option('',d.Name+' · 仅监控',false,true)).join('')
+      .map(d=>option('',d.Name+' · 未接入调度',false,true)).join('')
     const list=auto()?[...new Map([selected,...runtimes].filter(r=>live(r)&&policy.hosts[r.daemon_id]).reverse().map(r=>[family(r),r])).values()]:runtimes.filter(r=>machine(r)===machine(selected))
     if(!list.includes(selected))list.unshift(selected)
     const models=[...catalog]

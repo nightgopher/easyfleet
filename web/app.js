@@ -39,8 +39,65 @@ function deviceWarning(){
  if(!offline)return ''
  return '<button class="deviceWarning" data-refresh>' + (snap?'设备同步中断 · 显示 '+snapshotLabel()+' 的快照':'暂时无法获取设备状态')+' · 重试</button>'
 }
+// Match the trusted helper embedded in the monitoring service.
+const linuxDigest='58b7eee6989d2e317d55f5824e2784cbd16e87ee6bbbfed18813b1d3dd5b92f1'
+const linuxJoin=`(set -e; f=$(mktemp); trap 'rm -f "$f"' EXIT; curl --noproxy '*' -fsS --max-time 30 https://easyfleet.hwj123hwj.asia/easyfleet-linux.py -o "$f"; echo "${linuxDigest}  $f" | shasum -a 256 -c -; python3 "$f")`
+const serviceNames={magpie:'Magpie 模型接口',multica:'Multica 调度接口'}
+const validPeer=k=>/^[1-9]\d{0,15}$/.test(k)
+function accessSummary(d){
+ const a=d.Access
+ if(a.unknown)return '接入记录异常，请在管理机核对'
+ const labels=['基础监控'+(a.ip?' · '+a.ip:'')]
+ if(a.sources.length)labels.push('SSH 来源 '+a.sources.map(k=>device(k)?.Name||'设备 '+k).join('、'))
+ return '上次配置 · '+labels.concat(a.services.map(k=>serviceNames[k])).join(' · ')
+}
+function linuxConfig(peer){
+ const target=device(peer),saved=target?.Access
+ if(peer&&(!validPeer(peer)||!saved||saved.unknown))return toast('请刷新并核对设备配置')
+ const dialog=document.createElement('dialog')
+ dialog.className='sheet linuxAccess'
+ dialog.setAttribute('aria-labelledby','accessTitle')
+ const sources=devices.filter(d=>!d.Self&&d.ID!==peer&&!d.Access&&validPeer(d.ID)&&/^(linux|macos|windows)$/i.test(d.OS))
+ const sourceIDs=new Set(sources.map(d=>d.ID))
+ const row=(key,value,label,checked)=>'<label><input type="checkbox" name="'+key+'" value="'+value+'" '+(checked?'checked':'')+'>'+esc(label)+'</label>'
+ const missing=(saved?.sources||[]).filter(k=>!sourceIDs.has(k))
+ dialog.innerHTML='<div class="sheetTop"><h2 id="accessTitle">配置服务器访问</h2><button data-dismiss>关闭</button></div>'+
+ '<strong>'+esc(target?.Name||'新 Linux 服务器')+' · 基础监控</strong><p>以下均可多选。全部留空仅保留监控。</p>'+
+ '<h3>哪些设备能连接服务器？</h3><p>允许通过私网 SSH 跑任务和部署（TCP 22）。具体操作权限由服务器账号决定。</p>'+
+ (sources.map(d=>row('source',d.ID,d.Name+(d.Online?'':' · 离线'),saved?.sources.includes(d.ID))).join('')||'<p>暂无可选开发设备</p>')+
+ missing.filter(validPeer).map(k=>row('source',k,'设备 '+k+' 不可用，取消勾选可移除',true)).join('')+
+ '<h3>服务器能调用哪些 Mini 服务？</h3>'+
+ Object.entries(serviceNames).map(([k,v])=>row('service',k,v,saved?.services.includes(k))).join('')+
+ '<p>Magpie · <code>https://magpie.hwj123hwj.asia:17443/v1</code><br>Multica · <code>https://multica.hwj123hwj.asia:17443</code></p>'+
+ '<p>仅配置网络访问。不会创建账号、传递密钥或注册调度 Agent。请在可信管理机运行命令，使用独立于私网的 SSH 地址确认，所选范围将替换旧配置。</p>'+
+ '<button class="primary" data-copy-access>复制配置命令</button><pre hidden></pre>'
+ dialog.querySelector('[data-dismiss]').onclick=()=>dialog.close()
+ dialog.onclose=()=>dialog.remove()
+ dialog.querySelector('[data-copy-access]').onclick=async e=>{
+   const args=peer?['--peer',peer]:[]
+   for(const el of dialog.querySelectorAll('input:checked')){
+     if(el.name==='source'&&validPeer(el.value)&&sourceIDs.has(el.value))args.push('--ssh-from',el.value)
+     else if(el.name==='service'&&Object.hasOwn(serviceNames,el.value))args.push('--service',el.value)
+     else {e.currentTarget.textContent='请先移除不可用设备';return}
+   }
+   const cmd=linuxJoin.slice(0,-1)+(args.length?' '+args.join(' '):'')+')'
+   const pre=dialog.querySelector('pre'),button=e.currentTarget
+   pre.textContent=cmd
+   try{await navigator.clipboard.writeText(cmd);button.textContent='已复制，请在管理机运行'}
+   catch{pre.hidden=false}
+ }
+ dialog.onchange=()=>{dialog.querySelector('pre').hidden=true;dialog.querySelector('[data-copy-access]').textContent='复制配置命令'}
+ document.body.append(dialog)
+ dialog.showModal()
+}
 function networkSetup(open){
- return '<details id="networkSetup" '+(open?'open':'')+'><summary>新设备接入 · Mac</summary>'+
+ return '<details id="networkSetup" '+(open?'open':'')+'><summary>新设备接入 · Linux / Mac</summary>'+
+  '<h3>Linux 服务器 · 按需配置</h3>'+
+  '<p>在可信管理机上运行，需要已验证的目标 SSH 连接、管理员权限和 seoul-tunnel 管理配置。调整访问还需 mini-via-seoul。支持 Ubuntu 22.04 / 24.04、Debian 12 / 13，已有私网配置的机器会停止接入。</p>'+
+  '<button type="button" class="primary" data-linux-config>选择接入能力</button>　<button type="button" data-linux-join>复制仅监控命令</button>　<a href="/easyfleet-linux.py" download="easyfleet-linux.py">下载 Linux 接入助手</a>'+
+  '<p>在管理机终端粘贴运行，按提示输入 SSH 目标和设备名。命令会下载并校验助手。手动下载后也可运行 <code>python3 ~/Downloads/easyfleet-linux.py</code>。</p>'+
+  '<pre id="linuxJoinText" hidden>'+esc(linuxJoin)+'</pre>'+
+  '<p>将安装 Tailscale 和资源采集定时器，每 30 秒上报资源用量。默认只监控，不采集会话。成功后在下方核对设备名称与 CPU、内存、磁盘。</p><hr><h3>Mac 开发机</h3>'+
   '<p>先加入已获准的私网，准备好 Python 3。解压后双击「开始接入.command」，跟随提示完成授权。已有设备可以先运行「检查状态.command」。</p>'+
   '<a class="primary" href="/easyfleet-mac.zip" download="easyfleet-mac.zip">'+icon('laptop')+'下载 Mac 接入助手</a>'+
   '<ul><li>私网 · 检查工作台，按需备份配置并重启 Clash Verge</li>'+
@@ -181,6 +238,7 @@ function detail(d){
  const stat=(k,v)=>'<div class="stat"><span>'+k+'</span><b>'+esc(v)+'</b></div>'
  const size=b=>b.Total?gb(b.Used)+' / '+gb(b.Total):'未知'
  view.innerHTML='<button data-go="devices">'+icon('arrow-left')+'所有设备</button><div class="section stats"><div><h1>'+esc(d.Name)+'</h1><p>'+dot(d.Online)+' '+(d.Online?'在线':'离线')+' · '+esc(d.Info.OSVersion||os(d))+'</p></div><button data-ask="'+esc(d.ID)+'" class="primary">'+icon('messages-square')+'分析这台设备的指标</button></div><div class="box">'+meters(d)+(m?stat('内存已用 / 总量',size(m.Memory))+stat('磁盘已用 / 总量',size(m.Disk))+stat('剩余磁盘',gb(m.Disk.Total-m.Disk.Used))+stat('运行时间',Math.floor(m.Uptime/86400)+' 天 '+Math.floor(m.Uptime%86400/3600)+' 小时')+stat('采样时间',clock(m.At)):'')+'</div><div class="section"><h2>最近一小时</h2></div><div id="history" class="grid"></div>'
+ if(d.Access) view.querySelector('.section.stats').insertAdjacentHTML('afterend','<div class="section stats"><p>'+esc(accessSummary(d))+'</p>'+(d.Access.unknown?'':'<button class="primary" data-linux-config="'+esc(d.ID)+'">配置访问</button>')+'</div>')
  if(chartID!==d.ID){chartID=d.ID;chart=null;getHistory(d.ID)}
  charts()
 }
@@ -307,6 +365,12 @@ document.addEventListener('keydown',e=>{
 document.onclick=e=>{
  let btn=e.target.closest('button');if(!btn)return
  let a=btn.dataset
+ if('linuxConfig'in a)return linuxConfig(a.linuxConfig)
+ if('linuxJoin'in a){
+  const fallback=()=>{const el=$('#linuxJoinText');if(el)el.hidden=false}
+  if(!navigator.clipboard)return fallback()
+  return navigator.clipboard.writeText(linuxJoin).then(()=>toast('已复制，请在可信管理机终端运行'),fallback)
+ }
  if('go'in a)go(a.go)
  if('new'in a)go(dispatch.enabled?'agent':'overview')
  if('device'in a)go('devices',a.device)

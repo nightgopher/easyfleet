@@ -30,6 +30,7 @@ var client = &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Re
 type Bytes = telemetry.Bytes
 type Stats = telemetry.Sample
 type Device struct {
+	Access       *telemetry.Access `json:",omitempty"`
 	ID, Name, OS string
 	Online, Self bool
 	Metrics      *Stats
@@ -87,6 +88,10 @@ func snapshot() (s Snapshot, e error) {
 				return s, errors.New("old snapshot")
 			}
 			for i, d := range s.Devices {
+				s.Devices[i].Access = nil
+				if !d.Self && d.OS == "linux" {
+					s.Devices[i].Access = telemetry.PeerAccess(d.ID)
+				}
 				if d.Online && d.Metrics == nil && d.Agent == nil {
 					rows := telemetry.Read(d.ID)
 					if n := len(rows); n > 0 && time.Since(rows[n-1].At) < 2*time.Minute {
@@ -163,6 +168,9 @@ func main() {
 		}
 	} else if !os.IsNotExist(e) {
 		log.Fatal(e)
+	}
+	if err := telemetry.StartPeers(); err != nil {
+		log.Fatal(err)
 	}
 	m := http.NewServeMux()
 	m.HandleFunc("GET /bield", func(w http.ResponseWriter, r *http.Request) {
