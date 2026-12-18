@@ -21,10 +21,14 @@ const path=require('node:path')
      data={names:['Projects'],path:'/home/'+daemon+'/'+parts.join('/'),git:{kind:'git',repo:'r',head:'123456789',branch:'main',dirty:mode==='dirty'&&daemon==='Alice'}}
      if(op==='find'){
        if(mode==='slow')await new Promise(resolve=>setTimeout(resolve,450))
-       data={status:'searched',matches:mode==='missing'?[]:mode==='multiple'?[['Projects','a'],['Projects','b']]:[['Projects','other']]}
+       data={status:'searched',matches:['missing','nested','occupied','wrong'].includes(mode)?[]:mode==='multiple'?[['Projects','a'],['Projects','b']]:[['Projects','other']]}
      }
      if(op==='origin')data={url:'https://github.com/team/test.git'}
-     if(op==='clone'){clones++;data={status:'cloned'}}
+     if(body.inspect&&daemon==='Alice'&&parts.at(-1)==='test'){
+       if((mode==='missing'&&clones===1)||(mode==='occupied'&&!clones))return route.fulfill({status:404,json:{}})
+       if(mode==='wrong')data.git.repo='unrelated'
+     }
+     if(op==='clone'){clones++;data={status:mode==='occupied'?'occupied':'cloned'}}
    }
    if(x.endsWith('/resources')&&body){writes.push(body.resource_ref);refs.push(body.resource_ref);data={id:'done'}}
    await route.fulfill({json:data})
@@ -50,13 +54,30 @@ const path=require('node:path')
  await p.selectOption('#project','')
  await p.selectOption('#machine','Source')
  await p.selectOption('#project','pr')
- await change('missing');await show('一键克隆并关联')
- assert.equal(clones,0)
+ const reset=async()=>{
+   refs.pop()
+   await p.selectOption('#project','')
+   await p.selectOption('#machine','Source')
+   await p.selectOption('#project','pr')
+ }
+ await change('wrong');await show('远端仓库不同')
+ assert.equal(writes.length,1);assert.equal(clones,0)
+ await p.selectOption('#machine','Source')
+ await change('nested');await show('原目录执行 · /home/Alice/Projects/test')
+ assert.equal(writes.length,2);assert.equal(clones,0)
+ await reset()
+ await change('occupied');await show('一键克隆并关联')
  await p.click('#feedback button:has-text("一键克隆并关联")')
  await show('原目录执行 · /home/Alice/Projects/test')
- assert.equal(writes.length,2);assert.equal(clones,1)
+ assert.equal(writes.length,3);assert.equal(clones,1)
+ await reset()
+ await change('missing');await show('一键克隆并关联')
+ assert.equal(clones,1)
+ await p.click('#feedback button:has-text("一键克隆并关联")')
+ await show('原目录执行 · /home/Alice/Projects/test')
+ assert.equal(writes.length,4);assert.equal(clones,2)
  assert.equal(await p.inputValue('#prompt'),'keep me')
  assert.deepEqual(errors,[])
- console.log('PASS: stale switch, duplicate, dirty, renamed checkout, explicit clone and draft retention')
+ console.log('PASS: stale switch, duplicate, dirty, renamed, nested, occupied, wrong origin, explicit clone and draft retention')
  }finally{await browser.close()}
 })()

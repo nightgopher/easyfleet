@@ -391,6 +391,12 @@ const dispatch = (() => {
       }
       if(matches.length===1)return await attach(await inspectDir({daemon_id:daemon,parts:matches[0]}))
       const parts=roots.includes(src.parts[0])?src.parts:[roots[0],src.parts.at(-1)]
+      // Older directory helpers prune nested repositories. Probe the planned
+      // destination before requesting a clone URL, even for non-clonable origins.
+      const inspectTarget=()=>inspectDir({daemon_id:daemon,parts})
+      const existing=await inspectTarget().catch(()=>null)
+      if(!active())return
+      if(existing)return await attach(existing)
       const source={daemon:src.daemon_id,parts:src.parts,op:'origin',repo}
       const {url}=await call('/folders',source)
       if(!url)throw Error('未找到副本，来源地址不支持自动克隆，请手动关联')
@@ -403,7 +409,12 @@ const dispatch = (() => {
           if((await call('/folders',source)).url!==url)throw Error('来源已变化，请重新匹配')
           if(!active())return
           const result=await call('/folders',{daemon,parts,repo,url,head:src.git.head,op:staged?'import':'clone'})
-          if(result.status!=='cloned')throw Error(({occupied:'目标目录已存在，未覆盖。请重新匹配或手动选择',auth:'请在目标设备登录 Git 或检查仓库读取权限，再重新匹配',timeout:'克隆超时，请先重新匹配检查目录',failed:'克隆失败，请检查目标设备网络和 Git 权限'})[result.status]||'无法确认克隆结果，请重新匹配')
+          if(result.status==='occupied'){
+            const copy=await inspectTarget().catch(()=>null)
+            if(!copy?.git.repo)throw Error('目标目录已存在，无法确认仓库，未覆盖。请手动选择')
+            return await attach(copy)
+          }
+          if(result.status!=='cloned')throw Error(({auth:'请在目标设备登录 Git 或检查仓库读取权限，再重新匹配',timeout:'克隆超时，请先重新匹配检查目录',failed:'克隆失败，请检查目标设备网络和 Git 权限'})[result.status]||'无法确认克隆结果，请重新匹配')
           await attach(await inspectDir({daemon_id:daemon,parts}))
         }catch(e){failed(e)}
       }
