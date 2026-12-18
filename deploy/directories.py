@@ -139,7 +139,8 @@ def find_repos(parts, repo):
         except OSError:
             partial = True
             continue
-        children.clear()
+        # A normal checkout may contain independent repositories. Keep walking
+        # visible children, still pruning .git metadata and worktree pointers.
         try:
             raw = os.open("config", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=config)
             with os.fdopen(raw, "rb") as stream:

@@ -38,6 +38,21 @@ class Checkout(unittest.TestCase):
         return json.loads(subprocess.check_output(['/usr/bin/python3','-IB',str(SCRIPT),'--once','Projects'],
                            input=json.dumps(data), text=True, env=self.env, stderr=subprocess.DEVNULL))
 
+    def test_nested_checkouts(self):
+        outer = self.projects / 'outer'
+        self.git('init', '-q', str(outer))
+        self.src.rename(outer / 'inner')
+        self.src = outer / 'inner'
+        (self.src / 'draft').write_text('keep')
+        (outer / 'alias').symlink_to(self.src, target_is_directory=True)
+        found = self.job('find')
+        self.assertEqual('searched', found['status'])
+        self.assertEqual([['Projects', 'outer', 'inner']], found['matches'])
+        self.assertEqual('keep', (self.src / 'draft').read_text())
+        self.git('clone', '-q', '.', 'nested')
+        self.git('-C', 'nested', 'remote', 'set-url', 'origin', URL)
+        self.assertEqual(2, len(self.job('find')['matches']))
+
     def test_find_and_import(self):
         self.assertFalse(self.job('find')['matches'])
         bundle = self.home / '.local/share/easyfleet/inbox' / (REPO+'-'+self.head+'.bundle')
