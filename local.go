@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -704,7 +705,47 @@ func localHandler(state *localState) http.Handler {
 	})
 }
 
-func runLocal(listenAddr string, demo bool) {
+func stripMacPSN(args []string) []string {
+	out := make([]string, 0, len(args))
+	for i, a := range args {
+		if i > 0 && strings.HasPrefix(a, "-psn_") {
+			continue
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+func launchedFromAppBundle() bool {
+	if runtime.GOOS != "darwin" {
+		return false
+	}
+	exe, err := os.Executable()
+	return err == nil && strings.Contains(exe, ".app/Contents/MacOS/")
+}
+
+func openURL(u string) {
+	switch runtime.GOOS {
+	case "darwin":
+		_ = exec.Command("open", u).Start()
+	case "linux":
+		_ = exec.Command("xdg-open", u).Start()
+	}
+}
+
+func runLocal(listenAddr string, demo bool, autoOpen bool) {
+	url := "http://" + listenAddr
+	if autoOpen {
+		if c, err := net.DialTimeout("tcp", listenAddr, 300*time.Millisecond); err == nil {
+			_ = c.Close()
+			openURL(url)
+			return
+		}
+	}
+	ln, err := net.Listen("tcp", listenAddr)
+	if err != nil {
+		log.Fatal(err)
+	}
 	state := newLocalState(demo)
 	go func() {
 		ticker := time.NewTicker(5 * time.Second)
@@ -717,15 +758,20 @@ func runLocal(listenAddr string, demo bool) {
 	if demo {
 		mode = "--demo"
 	}
-	log.Printf("EasyFleet (%s) listening at http://%s", mode, listenAddr)
-	log.Printf("Open http://%s in your browser to try EasyFleet.", listenAddr)
+	log.Printf("EasyFleet (%s) listening at %s", mode, url)
+	log.Printf("Open %s in your browser to try EasyFleet.", url)
+	if autoOpen {
+		go func() {
+			time.Sleep(250 * time.Millisecond)
+			openURL(url)
+		}()
+	}
 	srv := &http.Server{
-		Addr:              listenAddr,
 		Handler:           localHandler(state),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
-	log.Fatal(srv.ListenAndServe())
+	log.Fatal(srv.Serve(ln))
 }

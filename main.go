@@ -149,14 +149,21 @@ func main() {
 	localMode := flag.Bool("local", false, "run standalone local experience mode (no Tailscale/Multica/Bield required)")
 	demoMode := flag.Bool("demo", false, "run local experience mode with extra sample devices")
 	localAddr := flag.String("addr", "127.0.0.1:8080", "listen address for --local / --demo mode")
+	openBrowser := flag.Bool("open", false, "open browser automatically in --local / --demo mode")
 	showVersion := flag.Bool("version", false, "print version and exit")
+	// macOS Finder passes -psn_... when launching a .app bundle; strip it before flag.Parse.
+	os.Args = stripMacPSN(os.Args)
 	flag.Parse()
 	if *showVersion {
 		fmt.Println("easyfleet " + version)
 		return
 	}
+	if launchedFromAppBundle() && !*localMode && !*demoMode && os.Getenv("FLEET_BIELD") == "" {
+		runLocal("127.0.0.1:17408", false, true)
+		return
+	}
 	if *localMode || *demoMode {
-		runLocal(*localAddr, *demoMode)
+		runLocal(*localAddr, *demoMode, *openBrowser)
 		return
 	}
 	t, e := os.ReadFile("bield.token")

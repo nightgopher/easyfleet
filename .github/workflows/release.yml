@@ -15,7 +15,22 @@ permissions:
   contents: write
 
 jobs:
-  release:
+  meta:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      version: ${{ steps.resolve.outputs.version }}
+    steps:
+      - name: Resolve version
+        id: resolve
+        run: |
+          TAG="${{ github.event.inputs.tag || github.ref_name }}"
+          VERSION="${TAG#v}"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+
+  archives:
+    needs: meta
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -26,21 +41,13 @@ jobs:
         with:
           go-version: '1.24'
 
-      - name: Resolve version
-        id: meta
-        run: |
-          TAG="${{ github.event.inputs.tag || github.ref_name }}"
-          VERSION="${TAG#v}"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-
       - name: Run tests
         run: go test -race ./...
 
-      - name: Build release archives
+      - name: Build release archives and Linux deb
         env:
-          TAG: ${{ steps.meta.outputs.tag }}
-          VERSION: ${{ steps.meta.outputs.version }}
+          TAG: ${{ needs.meta.outputs.tag }}
+          VERSION: ${{ needs.meta.outputs.version }}
         run: |
           set -euo pipefail
           mkdir -p dist
@@ -69,16 +76,87 @@ jobs:
             rm -rf "$STAGE"
           done
           cp deploy/install.sh dist/install.sh
-          (cd dist && sha256sum easyfleet_*.tar.gz easyfleet_*.deb install.sh > SHA256SUMS.txt)
-          ls -lh dist/
+
+      - name: Upload archive artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-archives
+          path: dist/*
+
+  macos-dmg:
+    needs: meta
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+
+      - name: Import Apple Developer ID certificate
+        if: ${{ secrets.MACOS_CERTIFICATE != '' }}
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYCHAIN="$RUNNER_TEMP/easyfleet-signing.keychain-db"
+          KEYCHAIN_PASS="$(openssl rand -base64 24)"
+          CERT_FILE="$RUNNER_TEMP/cert.p12"
+          echo "$MACOS_CERTIFICATE" | base64 --decode > "$CERT_FILE"
+          security create-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASS" "$KEYCHAIN"
+          security import "$CERT_FILE" -P "$MACOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN"
+          security list-keychain -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASS" "$KEYCHAIN"
+          rm -f "$CERT_FILE"
+
+      - name: Build, sign, and notarize universal macOS DMG
+        env:
+          TAG: ${{ needs.meta.outputs.tag }}
+          VERSION: ${{ needs.meta.outputs.version }}
+          ALLOW_UNSIGNED: ${{ secrets.MACOS_CERTIFICATE == '' && '1' || '0' }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist-dmg
+          CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w -X main.version=${TAG}" -o dist-dmg/easyfleet-arm64 .
+          CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.version=${TAG}" -o dist-dmg/easyfleet-amd64 .
+          lipo -create -output dist-dmg/easyfleet-universal dist-dmg/easyfleet-arm64 dist-dmg/easyfleet-amd64
+          bash deploy/build_dmg.sh "$VERSION" dist-dmg/easyfleet-universal "dist-dmg/EasyFleet_${VERSION}_universal.dmg"
+          rm -f dist-dmg/easyfleet-arm64 dist-dmg/easyfleet-amd64 dist-dmg/easyfleet-universal
+
+      - name: Upload macOS DMG artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-dmg
+          path: dist-dmg/*.dmg
+
+  publish:
+    needs: [meta, archives, macos-dmg]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-files
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS
+        run: |
+          set -euo pipefail
+          cd release-files
+          sha256sum easyfleet_*.tar.gz easyfleet_*.deb EasyFleet_*.dmg install.sh > SHA256SUMS.txt
+          ls -lh
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ steps.meta.outputs.tag }}
+          tag_name: ${{ needs.meta.outputs.tag }}
           generate_release_notes: true
-          files: |
-            dist/easyfleet_*.tar.gz
-            dist/easyfleet_*.deb
-            dist/install.sh
-            dist/SHA256SUMS.txt
+          files: release-files/*
