@@ -239,7 +239,7 @@ func (b *broker) worker(w http.ResponseWriter, r *http.Request) {
 	}
 }
 func production(mc http.Handler) http.Handler {
-	files := http.FileServer(http.Dir("web"))
+	files := webFiles()
 	pool := newPool()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
@@ -357,8 +357,16 @@ func production(mc http.Handler) http.Handler {
 					pool.grants(w, r, mc, localGrant)
 					return
 				}
+				if post && sub == "/library" {
+					quietLibrary(w, r, mc)
+					return
+				}
 				if post && sub == "/knowledge" {
 					knowledge(w, r, mc)
+					return
+				}
+				if r.Method == "GET" && sub == "/quiet-status" {
+					quietStatus(w, r, mc)
 					return
 				}
 				if post && sub == "/product" {

@@ -8,10 +8,22 @@ import (
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"os"
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/nightgopher/easyfleet/web"
 )
+
+var version = "dev"
+
+func webFiles() http.Handler {
+	if fi, err := os.Stat("web"); err == nil && fi.IsDir() {
+		return http.FileServer(http.Dir("web"))
+	}
+	return http.FileServer(http.FS(web.FS))
+}
 
 var addr = "127.0.0.1:17402"
 
@@ -125,14 +137,19 @@ var fleetURL = flag.String("fleet", "", "existing EasyFleet HTTPS origin")
 func main() {
 	mc := flag.String("multica", "http://127.0.0.1:17881", "Multica API origin")
 	port := flag.Uint("port", 17402, "loopback preview port")
+	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println("easyfleet-workbench " + version)
+		return
+	}
 
 	addr = fmt.Sprintf("127.0.0.1:%d", *port)
 	if *socket != "" {
 		serveGateway(proxy(*mc, false))
 		return
 	}
-	srv := &http.Server{Addr: addr, Handler: handler(proxy(*mc, false), proxy(*fleetURL, true), http.FileServer(http.Dir("web"))), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 60 * time.Second}
+	srv := &http.Server{Addr: addr, Handler: handler(proxy(*mc, false), proxy(*fleetURL, true), webFiles()), ReadHeaderTimeout: 5 * time.Second, WriteTimeout: 60 * time.Second}
 	log.Println("http://" + addr)
 	log.Fatal(srv.ListenAndServe())
 }

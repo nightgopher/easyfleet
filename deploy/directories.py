@@ -11,7 +11,7 @@ import urllib.request
 
 BASE = sys.argv[1]
 ROOTS = set(sys.argv[2:])
-if (BASE != "--once" and not BASE.startswith("https://")) or not ROOTS:
+if (BASE not in ("--once","--quiet") and not BASE.startswith("https://")) or not ROOTS:
     raise SystemExit("HTTPS endpoint and allowed folders required")
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -248,6 +248,8 @@ def quiet_catalog(sources):
     catalog = {}
     for item in quiet("ls", "-r"):
         path, kind = item["path"], item["kind"]
+        if BASE=="--quiet" and not (path=="personal-vault" or path.startswith("personal-vault/")):
+            continue
         if kind not in ("folder", "md", "doc") or item.get("available") is False:
             continue
         uid = item.get("id") or item.get("key")
@@ -257,7 +259,7 @@ def quiet_catalog(sources):
         if kind != "folder":
             ident = legacy.get(path, ident)
         catalog[ident] = dict(note=path, title=item.get("title") or path.rsplit("/",1)[-1],
-                              uid=uid, folder=kind=="folder")
+                              uid=uid, modified=item.get("modified", ""), folder=kind=="folder")
     return catalog
 
 
@@ -575,6 +577,149 @@ def review_checkout(parts, job):
         return info
 
 
+def library_images(note, text):
+    """Only embed small local raster attachments referenced by this document."""
+    from pathlib import Path
+    import base64
+    root = (Path.home()/".local/share/easyfleet-quiet/libraries/personal-vault").resolve()
+    parent = root/Path(note).relative_to("personal-vault").parent
+    images = {}
+    remaining = 3*1024*1024
+    refs = re.finditer(r"!\[[^\]\n]*\]\(([^()\s]{1,512})\)", text)
+    for index,match in enumerate(refs):
+        if index >= 64 or remaining <= 0:
+            break
+        src = match[1]
+        if src in images or ":" in src or src.startswith("/"):
+            continue
+        try:
+            target = (parent/urllib.parse.unquote(src)).resolve(strict=True)
+            kind = target.suffix.lower().lstrip(".")
+            if kind not in ("png","jpg","jpeg","webp","gif") or not target.is_relative_to(root):
+                continue
+            if not target.is_file() or target.stat().st_size > remaining:
+                continue
+            with target.open("rb") as stream:
+                data = stream.read(remaining+1)
+            if len(data)>remaining:
+                continue
+            remaining -= len(data)
+            mime = "jpeg" if kind=="jpg" else kind
+            images[src] = "data:image/"+mime+";base64,"+base64.b64encode(data).decode()
+        except (OSError, ValueError, RuntimeError):
+            continue
+    return images
+
+
+def local_vectors(query):
+    import socket
+    from pathlib import Path
+    try:
+        with socket.socket(socket.AF_UNIX) as client:
+            client.settimeout(0.8)
+            client.connect(str(Path.home()/".local/state/easyfleet/bge.sock"))
+            client.sendall((json.dumps(query)+"\n").encode())
+            with client.makefile("rb") as stream:
+                return json.loads(stream.read(16384))
+    except (OSError,ValueError):
+        return None
+
+
+def ranked_library(catalog, query, by_path):
+    import unicodedata
+    def compact(text):
+        return re.sub(r"[\W_]+","",unicodedata.normalize("NFKC",text).casefold())
+
+    vectors = local_vectors(query)
+    needle = compact(query)
+    pairs = {needle[i:i+2] for i in range(len(needle)-1)}
+    ranked = []
+    for key, doc in catalog.items():
+        path = doc["note"]
+        title = compact(re.sub(r"\.md$","",doc["title"],flags=re.I))
+        score = 0
+        if needle and needle == title:
+            score = 10
+        elif needle and needle in title:
+            score = 5
+        elif all(word.casefold() in path.casefold() for word in query.split()):
+            score = 2
+        elif len(pairs)>=3:
+            fraction = sum(pair in title for pair in pairs)/len(pairs)
+            if fraction >= 0.4:
+                score = fraction
+        snippet = (by_path.get(path) or [{}])[0].get("text","")[:210]
+        if path in by_path:
+            score += 1
+        stamp, similarity = (vectors or {}).get(key, (None,0))
+        if stamp == doc["modified"] and similarity>=0.52:
+            score += 0.35 + 4*(similarity-0.52)
+        if score:
+            ranked.append((score,key,snippet))
+    ranked.sort(key=lambda row:-row[0])
+    return dict(matches={key:text for _,key,text in ranked},
+                results=[dict(id=k,title=catalog[k]["title"],path=catalog[k]["note"],snippet=text)
+                         for _,k,text in ranked[:20]], hybrid=vectors is not None)
+
+
+def library(req):
+    catalog = {k:v for k,v in quiet_catalog({}).items() if not v["folder"]}
+    uid = req.get("destination")
+    query = req.get("query","").strip()
+    if uid:
+        doc = catalog.get(uid)
+        if not doc:
+            return dict(error="文档已移动或不可用，请刷新目录")
+        data = quiet("read",doc["uid"])
+        if data["path"] != doc["note"] or len(data["text"]) > 1000000:
+            return dict(error="文档已移动或过大，请在 Quiet 中打开")
+        return dict(text=data["text"],rev=data["rev"],images=library_images(doc["note"],data["text"]))
+    if query:
+        words = query.split()
+        if len(words)>16 or any(w.startswith("-") for w in words):
+            return dict(error="请使用不以短横线开头的关键词，最多 16 个")
+        hits = quiet("find",*words,"--in","personal-vault","--limit","1000")
+        by_path = {row["path"]:row.get("hits") or [] for row in hits["results"]}
+        return ranked_library(catalog,query,by_path)
+    return dict(rows=[dict(id=k,title=v["title"],path=v["note"],modified=v["modified"])
+                      for k,v in catalog.items()])
+
+
+def local_quiet(req):
+    # One process per request. Only short-lived previews cross requests.
+    import fcntl
+    from pathlib import Path
+    state = Path.home()/".local/state/easyfleet"
+    runtime = Path(os.environ.get("XDG_RUNTIME_DIR", "/run/user/"+str(os.getuid())))/"easyfleet-quiet"
+    runtime.mkdir(mode=0o700, exist_ok=True)
+    with (state/"quiet.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        health = json.loads((state/"quiet.json").read_text())
+        if not health["ok"] or health["conflicts"] or not 0 <= time.time()-health["synced"] < 300:
+            return dict(error="Mini 的 Quiet 同步已过期或存在冲突，请先检查同步")
+        if req.get("action")=="library":
+            return library(req)
+        for path in runtime.glob("*.preview"):
+            if time.time()-path.stat().st_mtime > 300:
+                path.unlink(missing_ok=True)
+        if req.get("action")=="commit":
+            ticket = req.get("ticket","")
+            if not re.fullmatch("[a-zA-Z0-9_-]{43}",ticket):
+                raise ValueError()
+            path = runtime/(ticket+".preview")
+            if path.is_file():
+                _previews[ticket]=json.loads(path.read_text())
+        result = product_settings(req)
+        if result.get("ticket"):
+            ticket = result["ticket"]
+            previews=sorted(runtime.glob("*.preview"),key=lambda p:p.stat().st_mtime)
+            for stale in previews[:-63]:
+                stale.unlink(missing_ok=True)
+            with (runtime/(ticket+".preview")).open("x") as f:
+                json.dump(_previews[ticket],f)
+        return result
+
+
 def execute(job):
     if "grant" in job:
         return apply_grant(job["grant"])
@@ -622,6 +767,9 @@ def execute(job):
 
 
 if __name__ == "__main__":
+    if BASE == "--quiet":
+        print(json.dumps({"product": local_quiet(json.load(sys.stdin))}))
+        sys.exit(0)
     if BASE == "--once":
         job = json.load(sys.stdin)
         print(json.dumps(dict(execute(job),

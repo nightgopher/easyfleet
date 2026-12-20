@@ -2,11 +2,10 @@ package main
 
 import (
 	"bufio"
-	"embed"
 	"encoding/json"
 	"errors"
+	"flag"
 	"fmt"
-	"io/fs"
 	"log"
 	"net"
 	"net/http"
@@ -16,10 +15,10 @@ import (
 	"time"
 
 	"github.com/nightgopher/easyfleet/internal/telemetry"
+	"github.com/nightgopher/easyfleet/web"
 )
 
-//go:embed web/*
-var ui embed.FS
+var version = "dev"
 var addr = os.Getenv("FLEET_ADDR")
 var source = os.Getenv("FLEET_BIELD")
 var token string
@@ -147,6 +146,19 @@ func respond(w http.ResponseWriter, x any) {
 	json.NewEncoder(w).Encode(x)
 }
 func main() {
+	localMode := flag.Bool("local", false, "run standalone local experience mode (no Tailscale/Multica/Bield required)")
+	demoMode := flag.Bool("demo", false, "run local experience mode with extra sample devices")
+	localAddr := flag.String("addr", "127.0.0.1:8080", "listen address for --local / --demo mode")
+	showVersion := flag.Bool("version", false, "print version and exit")
+	flag.Parse()
+	if *showVersion {
+		fmt.Println("easyfleet " + version)
+		return
+	}
+	if *localMode || *demoMode {
+		runLocal(*localAddr, *demoMode)
+		return
+	}
 	t, e := os.ReadFile("bield.token")
 	if e != nil {
 		log.Fatal(e)
@@ -195,8 +207,7 @@ func main() {
 		respond(w, h)
 	})
 	m.HandleFunc("GET /api/jobs", func(w http.ResponseWriter, r *http.Request) { respond(w, jobs) })
-	dir, _ := fs.Sub(ui, "web")
-	m.Handle("/", http.FileServer(http.FS(dir)))
+	m.Handle("/", http.FileServer(http.FS(web.FS)))
 	makeHandler := func(viaSocket bool) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			ip, _, _ := net.SplitHostPort(r.RemoteAddr)

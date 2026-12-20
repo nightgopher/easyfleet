@@ -8,7 +8,15 @@ window.fleetRich=(()=>{
     tokens[i].attrSet('rel','noopener noreferrer')
     return self.renderToken(tokens,i,opts)
   }
-  md.renderer.rules.image=(tokens,i)=>escape(tokens[i].content||'图片')
+  md.renderer.rules.image=(tokens,i,opts,env)=>{
+    const alt=escape(tokens[i].content||'图片'),src=tokens[i].attrGet('src')||''
+    if(env?.reader&&src.startsWith('https://quiet.invalid/')){
+      const data=env.assets[Number(src.split('/').pop())]
+      if(data)return '<img loading="lazy" alt="'+alt+'" src="'+escape(data)+'">'
+    }
+    if(env?.reader&&/^https:\/\//i.test(src))return '<a href="'+escape(src)+'" target="_blank" rel="noopener noreferrer">查看图片 · '+alt+'</a>'
+    return alt
+  }
   const fence=md.renderer.rules.fence
   md.renderer.rules.fence=(tokens,i,...args)=>{
     const lang=tokens[i].info.trim().split(/\s/)[0].toLowerCase()
@@ -19,8 +27,16 @@ window.fleetRich=(()=>{
   }
   md.renderer.rules.table_open=()=>'<div class="tableScroll"><table>'
   md.renderer.rules.table_close=()=>'</table></div>'
-  function render(text){
-    try{return md.render(text)}catch{return '<pre>'+escape(text)+'</pre>'}
+  function render(text,env){
+    if(env?.reader){
+      env.assets=[]
+      text=text.replace(/(!\[[^\]\n]*\]\()([^()\s]{1,512})\)/g,(raw,start,src)=>{
+        const data=env.images?.[src]
+        if(typeof data!=='string'||!/^data:image\/(?:png|jpeg|gif|webp);base64,/.test(data))return raw
+        return start+'https://quiet.invalid/'+(env.assets.push(data)-1)+')'
+      })
+    }
+    try{return md.render(text,env)}catch{return '<pre>'+escape(text)+'</pre>'}
   }
   // Overlap the first download with chat history, unless data saving is on.
   if(location.hash.startsWith('#agent')&&!navigator.connection?.saveData&&navigator.serviceWorker){

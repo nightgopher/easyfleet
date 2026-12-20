@@ -6,7 +6,7 @@ const vm = require('node:vm')
 async function setup({status=200,history=false,auto=false}={}){
   const nodes = new Map()
   function $(key) {
-    if (!nodes.has(key)) nodes.set(key, {buttons:[],append(b){this.buttons.push(b.textContent)},setAttribute(){},getAttribute(){},style:{},classList:{toggle(){}},value:''})
+    if (!nodes.has(key)) nodes.set(key, {buttons:[],append(b){this.buttons.push(b.textContent)},setAttribute(){},getAttribute(){},style:{},classList:{toggle(){},contains(){return false}},value:''})
     return nodes.get(key)
   }
   const runtimes = ['a','b','z'].map(id=>({
@@ -22,7 +22,7 @@ async function setup({status=200,history=false,auto=false}={}){
     '/me':{id:'me'},'/workspaces':[{slug:'easyfleet',id:'w'}],
     '/projects':{projects:[{id:'p',workspace_id:'w',title:'Unit'}]},
     '/projects/p/resources':{resources:[{resource_type:'local_directory',resource_ref:{daemon_id:'two',local_path:'/work/unit'}}]},
-    '/runtimes':runtimes,'/agents':agents,'/chat/sessions':history?[{id:'s',workspace_id:'w',status:'active',agent_id:'agent-a'}]:[],
+    '/threads':{},'/runtimes':runtimes,'/agents':agents,'/chat/sessions':history?[{id:'s',workspace_id:'w',status:'active',agent_id:'agent-a'}]:[],
     '/chat/sessions/s/pending-task':{},'/chat/sessions/s/messages':[]
   }
   if(auto)fixtures['/routing']={hosts:{one:{os:'linux'},two:{os:'mac'}},terms:['执行','xcrun','macos']}

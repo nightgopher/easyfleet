@@ -118,12 +118,14 @@ multica --profile easyfleet runtime profile create --runtime-type pi --command-n
 - 浏览器从所选私有项目和设备读取最多六份预览（长文通常仅文末 2400 字），用当前问题的中文相邻字对和英文单词匹配标题与段落。每份最多一段，总计最多三段，每段最多 300 字。与长期偏好或其他命中段落相同的内容去重，手动引用同一 ID 优先。无匹配不附加，读取失败暂停发送。重要规则不要只放在按需摘录里。
 - 普通开发对话、Skill 加载、会议自动纪要和知识库全文搜索不经过这一步。没有新增后台写入，也没有向量服务依赖。回归用合成数据运行 node --test tests/expert-recall.test.cjs、node tests/experts.browser.cjs 和 python3 -m unittest discover -s tests -p 'experts_test.py'。
 
-
 - 在 `#roles` 新建或配置专家，在 `#agent` 选择专家。Mini 的 Pi 讨论不使用工具，续聊引用最近 20 条消息。配置和对话按用户保存在运行目录的 experts 下，备份时保留该目录。选择设备上的 Pi 或 EasyAgent 会通过 Multica 建立独立会话，沿用对应工具的执行权限。
 - 开启飞书参会的专家共用 easyagent 助手。粘贴邀请后需确认入会。
 
 - 会议记录和旧链接保留在 `#meetings`。从 Multica 同源桥接 POST 到 `/_fleet/dispatch/meetings`。工作台校验登录用户、来源和已配对执行端的所有者，再访问私有 Unix 套接字。仅使用独立的 `easyfleet-meeting` 飞书配置，核对应用 ID 后以 bot 身份调用，不切换默认应用。新机需通过 `lark-cli profile add` 的标准输入交付 App Secret，切勿把密钥放在命令行、仓库或聊天记录。
 - 安装时将 `deploy/meeting_service.py`、`deploy/experts.py`、`deploy/fleet-meeting`、`agents/meeting/AGENTS.md` 连同工作台按原相对位置发布。Mini 的 `~/.local/share/easyfleet/meeting-runtime` 独立安装 `@earendil-works/pi-coding-agent@0.87.1`。其 `agent/models.json` 中的 magpie 提供方使用已有网关的 /v1 端点、openai-completions、环境变量引用 `$EA_API_KEY` 和模型 `ea-easycode/glm-5.3-flash`。确认个人服务已启用 linger，安装 `deploy/easyfleet-meetings.service` 至用户单元目录，执行 `systemctl --user daemon-reload` 和 `systemctl --user enable --now easyfleet-meetings`。工作台和会议服务需同用户运行。
+- 飞书机器人接受 9 位会议号。可粘贴邀请正文、官方入会链接或包含入会链接的富文本。纯消息跳转链接和日历分享链接不能直接入会。多个候选号码需要先保留一个。
+- **本机实时字幕**仅在听会时提供。开启飞书客户端字幕，点击「选择飞书窗口」，只选飞书会议。浏览器获取单个窗口的画面，页面裁切底部显示，可能包含邻近画面。用滑块调整距底部、高度和宽度。此预览不采集音频，不保存、不上传画面，不生成可搜索文字。停止预览、切换页面或检测到退会时释放画面。macOS 可能要求给浏览器屏幕录制权限。
+- **飞书转写**由 Mini 读取事件，正常每约 3 秒启动一轮，连续失败时退避。前台详情页约每 1.5 秒再查一次。飞书可能延迟批量提供文本，发言时间不能用作页面收到字幕的时间。仅这一路用于检索和纪要。验证时分别记录发言结束、首次读到事件、落盘和页面显示时间。
 - 单机器人同时仅参加一场。默认最长 120 分钟，可调整到 240 分钟。重启后按已经返回的会议实例恢复监听，不重发结果未知的入会请求。退会未确认时先在飞书核对，再从详情重试。停止服务前确认已退会。重启打断的模型任务可手动重试。
 - 任务以随机 ID 分目录保存到运行目录的 jobs 下，包含时间、字幕、纪要和追问记录。当前保留在 Mini 本地，未配置自动过期。关闭自动整理后，只有手动整理或追问才会把字幕正文交给 Magpie。时间匹配检查不保证语义正确。工作台打开时提供站内完成提示。Quiet 归档需在线的目录助手和私有项目已关联的可写文档，先预览再确认。运行旧版目录助手的设备须同步升级 deploy/directories.py 以识别 meeting-preview。
 - 验收时使用 `go test -race ./...`、`python3 -B -m unittest discover -s tests -p '*_test.py'`、`node tests/meeting.browser.cjs`。使用合成材料试跑模型，不复用历史会议号。回滚前先退会，停止并禁用会议单元，恢复工作台二进制、web 和目录助手备份，保留已有会议数据。
@@ -169,9 +171,9 @@ printf '%s' '{"model":"ea-free/BAAI/bge-m3","input":"hello"}' | ~/.local/bin/fle
 
 ### 对话附件
 
-同步发布工作台二进制、deploy/bridge.js、web/connect.js、web/dispatch.js 和 web/mobile.css。反代需要允许包含 Base64 的上传请求体（建议至少 12 MiB）。普通请求仍使用原上限。附件由 Multica 存储，执行设备需要能访问该工作区及下载附件。图片内容通过登录态按需加载，不写入离线缓存。
+同步发布工作台二进制、deploy/bridge.js、web/connect.js、web/dispatch.js 和 web/mobile.css。上传采用 `multipart/form-data` 透传（大于 512 KiB 的文件自动按 512 KiB 分片顺序上传并支持单片重试、进度展示与取消，在纯 DERP 中继下也能稳定传完大视频），反代需要允许上传请求体并放宽 `/_fleet/` 读超时以覆盖最终保存。普通请求仍使用原上限。附件由 Multica 存储，执行设备需要能访问该工作区及下载附件。图片内容通过登录态按需加载，不写入离线缓存。
 
-每条最多 6 个文件，每个不超过 8 MiB。支持 PNG、JPEG、GIF、WebP、PDF、Markdown、TXT、CSV、JSON 和日志。未发送的附件只保留在当前页面内存，刷新会清除。带附件时可以排队，不支持立即补充、队列编辑和直接交接。已知不支持视觉的模型会提示，未提供能力信息时以实际执行结果为准。
+每条最多 6 个文件，图片单个不超过 8 MiB，视频与普通文档/归档单个不超过 50 MiB。支持 PNG、JPEG、GIF、WebP、MP4、MOV、WebM、M4V、MP3、WAV、M4A、OGG、PDF、Markdown、TXT、CSV、JSON、日志、Office 文档和 ZIP。未发送的附件只保留在当前页面内存，刷新会清除。带附件时可以排队，不支持立即补充、队列编辑和直接交接。已知不支持视觉的模型会提示，未提供能力信息时以实际执行结果为准。
 
 验收时使用无敏感内容的测试图，在另一台设备上核对识图结果。检查刷新回看、放大、移除、队列和上传失败时的草稿保留。
 
@@ -247,3 +249,55 @@ HTTPS 工作台需要浏览器麦克风权限。点击输入框右侧的麦克�
 远程核对使用允许列表中的 HTTPS origin 同名分支。用户点击安全同步后重新检查目标提交、干净状态和快进关系，不执行推送、重置或暂存。远程不可达时保留未核实提示。环境检查覆盖目录写权限及已识别清单需要的命令，不保证依赖、凭据或业务服务可用。摘要默认不发送，受限设备只允许本地预览。
 
 同一个工作台进程会串行核对相同用户、工作区、运行时、模型、思考强度和私有权限的配置。验收并发首次创建时确认只新增一个 Bot，不跨项目复用会话，不归档已有历史。
+
+## Mini 上的 Quiet 常驻来源
+
+用途是让项目资料选择、专家引用和会议纪要归档不依赖 Mac 在线。此入口独立于目录浏览和模型授权。工作台仅对 `FLEET_QUIET_OWNER` 指定的单个 Multica 用户开启，读写还会核对私有项目的创建者。仅列出 `personal-vault` 下的文件夹和文档，专家按勾选范围引用。原有 Mac 配置独立保留，不会自动迁移文档或改变写入目标。
+
+### 安装与授权
+
+1. 安装经发布摘要校验的 Linux x86_64 Quiet CLI 到用户环境。目录助手和同步任务都使用 `~/.local/bin/quiet`。若桌面钥匙串无法在后台解锁，使用独立的 Quiet 数据目录，设置私有权限 0700 和 umask 077。当前部署用 CLI 包装脚本将 `QUIET_CLOUD_HOME` 指向 `~/.local/share/easyfleet-quiet`，为 CLI 单独设置其下的 client 作为 HOME，并隔离 XDG 配置、数据和缓存。不要设置会固定文件夹列表的 `QUIET_MD_HOME`。此模式使用本地文件保存登录和加密状态，同一系统用户能读取，勿共享给其他账号、项目或备份日志。
+2. 在 Mini 登录，核对与可信设备的账号和云库 ID，发起 `quiet sync e2ee request`。只在可信端批准已核对的 Mini。用 `quiet sync list-remote` 核对唯一的加密库，使用 `quiet sync clone` 将现有库下载到私有目录下全新的 `libraries/personal-vault`。不要使用新建库、合并或恢复命令。
+3. 用权限 0600 的 `~/.config/easyfleet/quiet.env` 保存 `QUIET_LIBRARY`，值为现有云库的 ID。将 `deploy/quiet_sync.py` 安装到工作台的 deploy 子目录，把两个 easyfleet-quiet 用户单元放入 `~/.config/systemd/user/`。确认用户支持退出后常驻。执行 `systemctl --user daemon-reload`、`systemctl --user enable --now easyfleet-quiet.timer` 和 `systemctl --user start easyfleet-quiet.service`。
+4. 更新 workbench 和 web/dispatch.js。在工作台用户服务单独设置 `FLEET_QUIET_OWNER` 后重启。不要把知识库目录加入通用项目根目录。刷新网页，在专家中心或项目知识库选择 Mini。产品专家的来源偏好按浏览器、用户和项目保存。会议归档需先在产品专家项目配置中保存完整目标文档。
+
+### 验收与回退
+
+- 定时器在上次完成后约一分钟再次同步。核对 `~/.local/state/easyfleet/quiet.json` 的成功时间、冲突数和两轮更新时间。首次下载和实际写回都可能有延迟。同步失败、有冲突或成功记录已满五分钟时阻止资料操作。
+- 检查私有项目能列出资料，选取一份文档核对预览。归档需要确认，预览五分钟有效，提交前复核原文版本。不要拿真实会议正文做自动写入测试。
+- 停用时先取消引用并移除工作台的 Quiet 授权，重启工作台。核对无待同步更改后停止定时器和服务，在可信端撤销 Mini 的加密设备与登录授权。撤销不会删除已下载的文件。保留本地副本直到确认云端数据完整。
+
+### 知识库阅读页
+
+登录后打开 `#library`。工作台的 `POST /library` 复用调度桥、来源和 CSRF 检查，服务端再校验 Multica 登录身份与 `FLEET_QUIET_OWNER`。仅访问 Mini 同步的 personal-vault 内可用的 Markdown 和 Quiet 文档。同步异常、冲突或超过五分钟会暂停读取。目录、搜索和打开文档都走 Quiet CLI。正文只在打开后返回，文档大于 100 万字符时请用 Quiet。相对路径图片限本库中的 PNG、JPEG、GIF 和 WebP，每篇合计 3 MiB，外部 HTTPS 图片仅提供链接。
+
+按账号和工作区在当前浏览器保存收藏、最近 40 条阅读记录及私有项目关联，只保存标识。项目关联用于筛选和预选新对话项目，不改变项目权限或自动注入资料。选中段落后点「引用到新对话」会将选段、标题和版本加入可编辑草稿。未选段时最多引用 2400 字的短文，超出需手动选段。发送前请检查内容和接收设备。项目空间原有的知识摘录独立保留。编辑原文仍使用 Quiet。
+
+验收可运行 `node tests/library.browser.cjs`、`python3 -B -m unittest discover -s tests -p quiet_mini_test.py` 和 `go test -race ./cmd/preview`。
+
+### Mini 私有语义搜索
+
+工作台沿用 Quiet 所有者鉴权和同步健康检查。项目弹窗、知识库共用 /library。Mini 将 Quiet 全文命中、规范化标题、中文相邻字对与本地余弦相似度融合。只有当前目录中修改时间一致的条目参与向量排序。服务缺失或超时（800 ms）仍可搜关键词。
+
+安装在运行 Quiet 的 Linux 用户下，需 Python 3、numpy、onnxruntime（已验证 1.24.4）。以下只下载模型、分词器和依赖。模型来自 [Xenova 的 BGE 中文小模型](https://huggingface.co/Xenova/bge-small-zh-v1.5/tree/75c43b069aac4d136ba6bc1122f995fedcfd2781)。
+
+```bash
+set -eu
+umask 077
+dir="$HOME/.local/share/easyfleet/bge"
+mkdir -p "$dir" ~/.config/systemd/user
+cp deploy/quiet-search.py "$dir/"
+cp deploy/easyfleet-quiet-search.service ~/.config/systemd/user/
+cd "$dir"
+python3 -m pip install --only-binary=:all: --target lib --no-deps tokenizers==0.21.4
+url=https://huggingface.co/Xenova/bge-small-zh-v1.5/resolve/75c43b069aac4d136ba6bc1122f995fedcfd2781
+curl -fsSL "$url/tokenizer.json" -o tokenizer.json
+test "$(git hash-object tokenizer.json)" = cdb3043fc938fc918c06e66cf704c2ba58f88747
+curl -fsSL "$url/onnx/model_int8.onnx" -o model.onnx
+echo 'b9837c19ce154ff0726d398ee77abbc03a7faf0476c6f93016c84e531be7ebb5  model.onnx' | sha256sum -c -
+systemctl --user daemon-reload
+systemctl --user enable --now easyfleet-quiet-search
+journalctl --user -u easyfleet-quiet-search -n 5
+```
+
+服务仅允许 Unix 套接字。每轮完成后等 120 秒重查，增量索引 personal-vault 标题及正文前 3600 字，长文后续部分仍可走 Quiet 全文。缓存位于 ~/.local/state/easyfleet/bge-zh-v1.sqlite，仅存标识、修改时间及向量，按敏感数据保护。换模型或分块策略时先停服务并移走旧缓存再重建。回退可执行 `systemctl --user disable --now easyfleet-quiet-search`。

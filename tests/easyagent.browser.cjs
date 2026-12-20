@@ -8,7 +8,9 @@ const assert=require('node:assert/strict')
  const p=await browser.newPage({serviceWorkers:'block',viewport:{width:375,height:780}})
  p.setDefaultTimeout(5000)
  let prefs={notes:'',model:'',sources:[]},version='一'
- const actions=[]
+ let releaseModels
+ const modelsReady=new Promise(resolve=>{releaseModels=resolve})
+ const actions=[],sessions=[]
  const errors=[],messages=[],agents=[],writes=[]
  p.on('pageerror',e=>errors.push(String(e)))
  await p.route('**/*',async route=>{
@@ -24,11 +26,12 @@ const assert=require('node:assert/strict')
    '/dispatch/runtimes':[{...runtime,id:'pi',name:'Pi (Device)'},{...runtime,id:'product',profile_id:'p',name:'Fleet Product (Device)'},{...runtime,id:'ea',profile_id:'a',name:'EasyAgent · Mac (Device)'}],
    '/dispatch/routing':{hosts:{d:{os:'mac',bound:false}},terms:['macos']},
    '/dispatch/runtimes/ea/models':{status:'completed',models:[{id:'sample'}]},
-   '/dispatch/agents':agents,'/dispatch/chat/sessions':[],'/dispatch/projects':{projects:['one','two'].map(id=>({id,title:id,workspace_id:'w',creator_id:'u',visibility:'private'}))},
+   '/dispatch/agents':agents,'/dispatch/threads':{},'/dispatch/chat/sessions':sessions,'/dispatch/projects':{projects:['one','two'].map(id=>({id,title:id,workspace_id:'w',creator_id:'u',visibility:'private'}))},
    '/dispatch/projects/one/resources':{resources:[]},
    '/dispatch/runtimes/product/models':{status:'completed',models:[{id:'default-pm'}]},
    '/dispatch/chat/sessions/new/messages':messages.length===3?[{role:'assistant',content:'建议\n## 决策草稿\n保留草稿',created_at:now}]:[]
   })[x]||{}
+  if(x==='/dispatch/runtimes/ea/models')await modelsReady
   if(x==='/dispatch/product'){
     if(body.save)prefs=body.save
     if(body.action)actions.push(body)
@@ -41,7 +44,7 @@ const assert=require('node:assert/strict')
   if(body?.action==='commit')value={product:{written:true,path:'Quiet/规则'}}
   if(body&&x.startsWith('/api/'))writes.push(x)
   if(body&&x==='/dispatch/agents'){value={...body,id:'a'+agents.length,owner_id:'u',workspace_id:'w'};agents.push(value)}
-  if(body&&x==='/dispatch/chat/sessions')value={...body,id:'new',workspace_id:'w',status:'active'}
+  if(body&&x==='/dispatch/chat/sessions'){value={...body,id:'new',workspace_id:'w',status:'active'};sessions.unshift(value)}
   if(body&&x==='/dispatch/chat/sessions/new/messages'){messages.push(body);value={task_id:'task'}}
   await route.fulfill({json:value})
  })
@@ -53,7 +56,11 @@ const assert=require('node:assert/strict')
  assert.deepEqual((await p.locator('#runtime option').allTextContents()).sort(),['EasyAgent','Pi','产品 Agent · Pi'])
  await p.selectOption('#machine','d')
  await p.selectOption('#runtime','ea')
+ assert.equal(await p.isDisabled('#model'),true)
+ assert.deepEqual(await p.locator('#model option').allTextContents(),['正在读取模型…'])
+ releaseModels()
  await p.selectOption('#model','sample')
+ assert.equal(await p.locator('#model option').first().textContent(),'默认模型 · 1 个可选')
  await p.keyboard.press('Escape')
  await p.setViewportSize({width:1320,height:800});await p.fill('#prompt','check')
  await p.click('[data-prompt]')

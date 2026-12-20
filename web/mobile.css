@@ -114,6 +114,8 @@
 
 /* Workspace navigation */
 :root{--surface:#fff;--edge:#c7d9d3;--notice:#fff7eb;--hover:#edf6f2;--sub:#566b67}
+::selection{background:var(--tint);color:var(--ink)}
+textarea,input{caret-color:var(--accent)}
 body{background:var(--surface)}
 #sidebar .brand{height:64px;font-size:19px}
 #sidebar .brand img{width:28px}
@@ -310,11 +312,30 @@ main>header,.railhead{height:58px}
 #sidebar[data-compact] #nav{display:flex;gap:2px;border-bottom:1px solid var(--line);padding-bottom:10px;margin-bottom:12px}
 #sidebar[data-compact] #nav button{justify-content:center;flex:1;padding:0;min-width:0;min-height:36px;margin:0}
 #sidebar[data-compact] :is(#nav span,#nav em,.cap){display:none}
-#sidebar #recent{min-height:110px;scrollbar-width:thin}
+#sidebar #recent{min-height:110px;scrollbar-width:thin;padding-bottom:14px;-webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 16px),transparent);mask-image:linear-gradient(to bottom,#000 calc(100% - 16px),transparent)}
 #sidebar #recent .thread:not(.chosen) small{display:none}
 #sidebar #recent .thread{margin:1px 0;gap:1px;min-height:32px;justify-content:center}
 #sidebar #recent .branch button{min-height:34px;padding-block:5px}
-#sidebar #recent .threadRow{gap:0}
+#sidebar #recent .threadRow{gap:0;position:relative}
+@media(hover:hover){
+ #recent .threadRow .organize{position:absolute;right:4px;top:50%;transform:translateY(-50%);opacity:0;background:var(--wash);border-radius:7px;transition:opacity .14s,background .14s}
+ #recent .threadRow:is(:hover,:focus-within) .organize,#recent .threadRow:has(.chosen) .organize{opacity:1}
+ #recent .threadRow:has(.chosen) .organize{background:transparent}
+ #recent .threadRow:is(:hover,:focus-within) .thread,#recent .threadRow:has(.chosen) .thread{padding-right:30px}
+}
+@media(min-width:1001px){
+ body:not([data-rail-hidden]) #view.conversation .controlbar #choices .choice:has(#project:disabled,#machine:disabled){display:none}
+}
+@media(min-width:721px){
+ #view.conversation #compose{padding:14px 14px 11px}
+ #view.conversation .controlbar{margin-top:8px;gap:6px}
+ #view .under{padding:5px 4px 2px}
+ #view .routeLog{padding:0 4px}
+ #view .routeLog summary{padding:4px 0;margin-top:0}
+}
+[data-theme=dark] .execution span.execDevice{color:var(--ink)}
+[data-theme=dark] .execution .infraAction{background:var(--wash);border-color:var(--edge);color:var(--accent)}
+[data-theme=dark] .execution .infraAction:hover{background:var(--tint);border-color:var(--accent);color:var(--ink)}
 #sidebar #account{flex:none}
 #sidebar .profile{cursor:pointer;list-style:none;min-height:56px;padding:8px 3px}
 #sidebar .profile::-webkit-details-marker{display:none}
@@ -390,6 +411,11 @@ a.fileLabel{box-sizing:border-box;min-height:44px;line-height:20px;padding:12px;
 .voiceRow,#voiceBar{display:flex;gap:6px;align-items:flex-start}
 .voiceRow #prompt{min-width:0;flex:1}
 #voiceMic{width:44px;height:44px;flex:none;border-radius:50%;color:var(--accent);background:var(--wash);border:1px solid var(--line)}
+@media(min-width:721px){
+ #voiceMic{width:34px;height:34px;border-color:transparent;background:transparent;color:var(--sub)}
+ #voiceMic:hover{background:var(--wash);color:var(--accent);border-color:var(--line)}
+ #voiceMic svg{width:18px;height:18px}
+}
 #voiceBar{align-items:center;background:var(--wash);border-radius:12px;padding:3px 5px 3px 10px;font-size:13px;color:var(--accent)}
 #voiceLabel{flex:1}
 #voiceBar button{min-height:44px;padding:0 9px;color:inherit;white-space:nowrap}

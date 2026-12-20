@@ -21,7 +21,8 @@ const path=require('node:path')
   const req=route.request(),url=new URL(req.url()),x=url.pathname
   if(url.hostname!=='preview.test')return route.abort()
   if(!x.startsWith('/dispatch/')&&!x.startsWith('/api/'))return route.fulfill({path:path.join(__dirname,'../web',x==='/'?'index.html':x)})
-  const body=req.postDataJSON()
+  const isMultipart=(req.headers()['content-type']||'').startsWith('multipart/form-data')
+  const body=isMultipart?null:req.postDataJSON()
   let value=({'/api/status':{Devices:[]},'/api/jobs':[], '/dispatch/me':{id:'u'},'/dispatch/workspaces':[{slug:'easyfleet',id:'w'}],'/dispatch/runtimes':rs,'/dispatch/agents':agents,'/dispatch/chat/sessions':chats,'/dispatch/projects':{projects:[{title:'测试工程',creator_id:'u',visibility:'private',workspace_id:'w',id:'pr'}]},'/dispatch/projects/pr/resources':{resources:rs.slice(0,3).map(r=>({resource_type:'local_directory',resource_ref:{daemon_id:r.daemon_id,local_path:'/home/'+r.daemon_id+'/Projects/test'}}))},'/dispatch/routing':{hosts:{Mini:{os:'linux',bound:false},Mac:{os:'mac',bound:false},Alice:{os:'mac',bound:true}},terms:[]},'/dispatch/threads':links})[x]||{}
   if(x.endsWith('/knowledge')){
    assert.equal(body.project,'pr')
@@ -30,7 +31,14 @@ const path=require('node:path')
   }
   if(x.endsWith('/product'))value={product:body.action==='browse'?{rows:[{name:'方案',id:'one'}],total:1}:{docs:[{id:'one',title:'方案',text:'测试参考内容',revision:'rev1'}]}}
   if(x.endsWith('/a/upload')){
-   uploads.push(body);value={id:'img'+uploads.length}
+   if(isMultipart){
+    const raw=req.postDataBuffer()
+    const headEnd=raw.indexOf('\r\n\r\n')
+    const tailStart=raw.lastIndexOf('\r\n--')
+    assert(headEnd>0&&tailStart>headEnd)
+    uploads.push({data:raw.subarray(headEnd+4,tailStart).toString('base64')})
+   }else uploads.push(body)
+   value={id:'img'+uploads.length}
   }
   if(x.endsWith('/img2/image'))value={src:'data:image/png;base64,'+uploads[0].data}
   if(x.endsWith('/img1/image')){downloads++;value={src:'data:image/png;base64,'+uploads[0].data}}

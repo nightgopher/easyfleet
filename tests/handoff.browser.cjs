@@ -12,6 +12,7 @@ const path=require('node:path')
  const rs=['Mini','Mac','Alice'].map((name,i)=>({id:String(i),daemon_id:name,workspace_id:'w',owner_id:'u',status:'online',name:'Codex ('+name+')',provider:'codex'}))
  const agents=rs.map(r=>({id:'ag'+r.id,model:'example',workspace_id:'w',runtime_id:r.id,permission_mode:'private',owner_id:'u'}))
  const chats=[{id:'a',agent_id:'ag0',workspace_id:'w',creator_id:'u',title:'跨设备验收',status:'active',project_id:'pr'}]
+ let folderCalls=0
  let review=false,restricted=false,fail=false,dirty=false,wrong=false,revision='1234567890',extra=false
  p.on('pageerror',e=>errors.push(String(e)))
  await p.route('**/*',async route=>{
@@ -21,6 +22,7 @@ const path=require('node:path')
   const body=req.postDataJSON()
   let value=({'/api/status':{Devices:[]},'/api/jobs':[], '/dispatch/me':{id:'u'},'/dispatch/workspaces':[{slug:'easyfleet',id:'w'}],'/dispatch/runtimes':rs,'/dispatch/agents':agents,'/dispatch/chat/sessions':chats,'/dispatch/projects':{projects:[{title:'测试工程',visibility:'private',workspace_id:'w',id:'pr'}]},'/dispatch/projects/pr/resources':{resources:rs.slice(0,restricted?(extra?2:1):3).map(r=>({resource_type:'local_directory',resource_ref:{daemon_id:r.daemon_id,local_path:'/home/'+r.daemon_id+'/Projects/test'}}))},'/dispatch/routing':{infrastructure:{daemon:'Mini',gateway:'https://magpie.hwj123hwj.asia/v1',boundGateway:'https://magpie.hwj123hwj.asia:17443/v1',name:'Mini',services:['Magpie','Multica'],models:'http://127.0.0.1:13425/v1/models',scheduler:'http://127.0.0.1:17880'},hosts:{Mini:{os:'linux',bound:false},Mac:{os:'mac',bound:false},Alice:{os:'mac',bound:true}},terms:[]},'/dispatch/threads':links})[x]||{}
   if(x==='/dispatch/folders'){
+   folderCalls++
    const mac=body.daemon==='Mac'
    value=body.parts.length?{path:'/home/'+body.daemon+'/'+body.parts.join('/'),parts:body.parts,names:[],git:{kind:'git',head:mac?revision:'1234567890',repo:wrong&&mac?'other':'test',branch:'main',dirty:dirty==='source'?!mac:mac&&dirty}}:{names:['Projects'],parts:[],root:'可访问的位置',virtual:true}
    if(review&&value.git){
@@ -234,6 +236,39 @@ const path=require('node:path')
  assert.equal(sent.length,before+2)
  assert.match(sent.at(-1).content,/继续在 Mac 检查/)
  assert.equal(links.a.default,sent.at(-1).k)
+ const macSession=links.a.default
+ rs.push({...rs[1],id:'pi-mac',provider:'pi',name:'Pi (Mac)'},{...rs[1],id:'off',status:'offline',provider:'claude',name:'Claude (Mac)'})
+ await p.setViewportSize({width:1280,height:850})
+ await p.reload()
+ await p.waitForSelector('#runtime:enabled')
+ await p.waitForFunction(()=>document.querySelector('#runtime')?.value==='1')
+ assert.deepEqual(await p.locator('#runtime option').allTextContents(),['Codex','Pi'])
+ const checks=folderCalls
+ await p.fill('#prompt','原草稿')
+ await p.selectOption('#runtime','pi-mac')
+ assert.equal(await p.inputValue('#nextTask'),'原草稿')
+ assert.equal(await p.locator('[data-pick]').count(),0)
+ assert.equal(await p.isVisible('#brief'),false)
+ await click('#dismiss')
+ await p.waitForSelector('#nextTask',{state:'detached'})
+ assert.equal(await p.inputValue('#runtime'),'1')
+ assert.equal(await p.inputValue('#prompt'),'原草稿')
+ await p.selectOption('#runtime','pi-mac')
+ await click('#transferSend')
+ await p.waitForFunction(()=>document.querySelector('#runtime:enabled')?.value==='pi-mac')
+ assert.equal(agents.at(-1).runtime_id,'pi-mac')
+ assert.equal(chats.at(-1).project_id,'pr')
+ assert.match(sent.at(-1).content,/原草稿/)
+ assert.doesNotMatch(sent.at(-1).content,/交接背景/)
+ await p.setViewportSize({width:375,height:780})
+ await click('#mobileSettings')
+ await p.selectOption('#runtime','1')
+ await p.fill('#nextTask','回到 Codex')
+ await click('#transferSend')
+ await p.waitForFunction(()=>document.querySelector('#runtime:enabled')?.value==='1')
+ assert.equal(sent.at(-1).k,macSession)
+ assert.equal(folderCalls,checks)
+ console.log('PASS same-device agent switch and resume without Git checks')
  assert.deepEqual(errors,[])
  console.log('PASS: project tree, temporary workspace, rail, switch model and effort, return, private reuse, independent history')
  console.log('PASS: handoff, filter, restore, parallel delegation, resume, failure fallback, project lock, mobile draft')

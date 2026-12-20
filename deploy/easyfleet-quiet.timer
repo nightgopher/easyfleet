@@ -1,0 +1,8 @@
+[Unit]
+Description=Keep the EasyFleet Quiet library current
+[Timer]
+OnStartupSec=20
+OnUnitInactiveSec=60
+AccuracySec=5
+[Install]
+WantedBy=timers.target

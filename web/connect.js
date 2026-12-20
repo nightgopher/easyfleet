@@ -26,10 +26,12 @@ if(window.fleetApiOrigin){
     await ready
     const id=crypto.randomUUID()
     return new Promise((resolve,reject)=>{
+      const chunked=!!(data&&typeof data==='object'&&typeof data.upload_id==='string'&&data.upload_id)
+      const timeout=chunked?(data.chunk_index===data.chunk_total-1?96000:36000):(/\/upload$/.test(path)?190000:/\/(image|voice)$/.test(path)?66000:path==='/folders'&&['clone','import','fast-forward'].includes(data?.op)?48000:20000)
       const timer=setTimeout(()=>{
         waiters.delete(id)
         reject(Error('等待调度响应超时，请核对会话状态'))
-      },(/\/(upload|image|voice)$/.test(path)?66000:path==='/folders'&&['clone','import','fast-forward'].includes(data?.op)?48000:20000))
+      },timeout)
       waiters.set(id,msg=>{
         clearTimeout(timer);waiters.delete(id)
         resolve({ok:msg.status>=200&&msg.status<300,status:msg.status,json:async()=>msg.payload})

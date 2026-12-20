@@ -1,0 +1,12 @@
+[Unit]
+Description=EasyFleet local Quiet search
+[Service]
+ExecStart=/usr/bin/python3 %h/.local/share/easyfleet/bge/quiet-search.py
+UMask=0077
+Nice=10
+NoNewPrivileges=true
+RestrictAddressFamilies=AF_UNIX
+Restart=on-failure
+RestartSec=10
+[Install]
+WantedBy=default.target

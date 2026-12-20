@@ -35,9 +35,17 @@ func (pool directoryPool) product(w http.ResponseWriter, r *http.Request, mc htt
 		w.WriteHeader(400)
 		return
 	}
-	_, code := privateOwner(mc, r, req.Project)
+	owner, code := privateOwner(mc, r, req.Project)
 	if code != 200 {
 		w.WriteHeader(code)
+		return
+	}
+	if req.Daemon == "quiet-mini" {
+		if !quietOwner(owner) {
+			w.WriteHeader(403)
+			return
+		}
+		localQuiet(w, r, req)
 		return
 	}
 	b := pool[folderTarget(req.Daemon)]

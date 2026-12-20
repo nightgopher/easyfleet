@@ -14,20 +14,54 @@ from datetime import datetime, timezone, timedelta
 
 
 def number(value):
-    match = re.fullmatch(r'(?:https://vc\.feishu\.cn/j/)?(\d{9,12})/?', value.replace(' ', ''), re.ASCII)
+    match = re.fullmatch(r'(?:https://vc\.feishu\.cn/j/)?(\d{9})/?', value.replace(' ', ''), re.ASCII)
     if not match:
         raise argparse.ArgumentTypeError('请输入飞书会议号或入会链接')
     return match[1]
 
 
+class MeetingError(RuntimeError):
+    """Only allowlisted diagnostic fields may be saved in meeting history."""
+    def __init__(self, error):
+        if not isinstance(error, dict):
+            error = {}
+        code = str(error.get('code') or error.get('api_code') or '')
+        log = str(error.get('log_id') or error.get('logId') or '')
+        kind = error.get('type')
+        message = str(error.get('message','')).lower()
+        if code == '121003':
+            reason = '飞书拒绝入会，请核对会议是否开始、入会密码及主持人准入设置'
+        elif 'scope' in message or kind == 'permission':
+            reason = '请检查飞书应用的机器人参会权限及授权范围'
+        elif kind in ('auth','authentication'):
+            reason = '飞书应用认证失败，请检查 Mini 的机器人配置'
+        elif kind == 'validation':
+            reason = '飞书 CLI 参数校验失败，请检查会议号和 CLI 版本'
+        elif kind == 'network':
+            reason = 'Mini 连接飞书失败，请检查网络'
+        else:
+            reason = '未能确认飞书请求成功，请先核对参会列表'
+        if re.fullmatch(r'[0-9]{1,10}',code):
+            reason += ' · 错误码 '+code
+        if re.fullmatch(r'[A-Za-z0-9_-]{12,64}',log):
+            reason += ' · 日志 ID '+log
+        super().__init__(reason)
+
+
 def call(action, *args):
     reply = subprocess.run(['lark-cli', 'vc', '+meeting-' + action, '--as', 'bot',
                             '--format', 'json', *args], capture_output=True, timeout=45)
-    if reply.returncode:
-        raise RuntimeError(f'飞书 {action} 失败，请检查机器人权限、会议状态及主持人设置')
-    result = json.loads(reply.stdout)
-    if result.get('ok') is False:
-        raise RuntimeError(f'飞书 {action} 未成功')
+    for raw in (reply.stdout,reply.stderr):
+        try:
+            result = json.loads(raw)
+        except (ValueError,TypeError):
+            continue
+        if isinstance(result,dict) and (result.get('error') or result.get('ok') is False):
+            raise MeetingError(result.get('error') or result)
+        if not reply.returncode and isinstance(result,dict):
+            break
+    else:
+        raise MeetingError({})
     return result.get('data', result)
 
 

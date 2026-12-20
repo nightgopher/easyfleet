@@ -63,6 +63,26 @@ function accessSummary(d){
  if(a.sources.length)labels.push('SSH 来源 '+a.sources.map(k=>device(k)?.Name||'设备 '+k).join('、'))
  return '上次配置 · '+labels.concat(a.services.map(k=>serviceNames[k])).join(' · ')
 }
+function securityCenter(){
+ if(monitorDenied||!snap)return ''
+ const managed=devices.filter(d=>d.Access)
+ const rows=managed.map(d=>{
+  const a=d.Access
+  const invalid=a.unknown||!validPeer(d.ID)||!Array.isArray(a.sources)||!Array.isArray(a.services)
+  const title='<strong>'+esc(d.Name)+'</strong>'
+  if(invalid)return '<div class="section">'+title+' · 接入记录异常，请在管理机核对</div>'
+  const sources=a.sources.map(k=>device(k)?.Name||'待核对设备 '+k)
+  const services=a.services.map(k=>Object.hasOwn(serviceNames,k)?serviceNames[k]:'待核对接口')
+  return '<div class="section" style="overflow-wrap:anywhere">'+title+' · '+(d.Online?'在线':'离线')+
+   '<p>SSH 登录来源　'+esc(sources.join('、')||'未授权')+'</p>'+
+   '<p>可调用 Mini　'+esc(['监控上报',...services].join('、'))+'</p>'+
+   (a.services.includes('multica')?'<p>已开放调度接口，请核对业务需要和账号权限。</p>':'')+
+   '<button type="button" data-linux-config="'+esc(d.ID)+'">配置访问</button></div>'
+ }).join('')
+ return '<details class="section" id="securityCenter" '+($('#securityCenter')?.open?'open':'')+'><summary>安全中心 · '+managed.length+' 台受管服务器</summary>'+
+  '<p>仅展示 Linux 接入助手上次保存的访问规则。其他设备、临时变更和实际密钥权限需单独核对。</p>'+
+  (rows||'<p>暂无受管服务器记录。</p>')+'</details>'
+}
 function linuxConfig(peer){
  const target=device(peer),saved=target?.Access
  if(peer&&(!validPeer(peer)||!saved||saved.unknown))return toast('请刷新并核对设备配置')
@@ -261,6 +281,7 @@ function display(){
  view.className=''
  if(page==='agent'&&id.startsWith('expert-'))return dispatch.expertChat(id.slice(7))
  if(page==='agent')return dispatch.open(id)
+ if(page==='library')return dispatch.libraryPage()
  if(page==='projects')return dispatch.projectPage()
  if(page==='meetings')return dispatch.meetingPage(id)
  if(page==='roles')return dispatch.expertCenter(id)
@@ -269,13 +290,14 @@ function display(){
  else if(!snap)view.innerHTML=deviceWarning()+(page==='devices'?networkSetup($('#networkSetup')?.open):'')
  else if(page==='overview')overview()
  else if(device(id))detail(device(id))
- else view.innerHTML='<div class="section"><h1>全部设备 · '+devices.length+'</h1></div>'+networkSetup($('#networkSetup')?.open)+'<div class="grid">'+devices.map(box).join('')+'</div>'
+ else view.innerHTML='<div class="section"><h1>全部设备 · '+devices.length+'</h1></div>'+networkSetup($('#networkSetup')?.open)+securityCenter()+'<div class="grid">'+devices.map(box).join('')+'</div>'
  if(snap&&offline&&['overview','devices'].includes(page))view.insertAdjacentHTML('afterbegin',deviceWarning())
 }
 let focusRun=''
 function route(){
  const a=location.hash.slice(1).split('/')
  window.fleetMobile?.closeSheet();dispatch.leave();page=Object.hasOwn(pages,a[0])?a[0]:dispatch.enabled?'agent':'overview';id=a[1]||''
+ if(page==='library'||document.body.dataset.page==='library')navVisibility(page==='library'||navPreference('hideNav'))
  document.body.dataset.page=page
  document.body.toggleAttribute('data-rail-hidden',page!=='agent'||hideContext)
  if(page==='overview'&&dispatch.enabled)dispatch.syncWork()
@@ -295,7 +317,7 @@ async function refresh(){
    snap=next;devices=next.Devices;receivedAt=new Date();offline=false
  }catch{offline=true}
  reading=false;rail();sidebar()
- if(!page||['agent','projects','chat','roles','meetings'].includes(page))return
+ if(!page||['agent','library','projects','chat','roles','meetings'].includes(page))return
  display()
  if(chartID&&!offline)getHistory(chartID)
 }
@@ -337,7 +359,7 @@ menu.onclick=()=>{
  if(drawer.matches)return document.body.classList.toggle('left')
  const hide=!document.body.hasAttribute('data-nav-hidden')
  navVisibility(hide)
- navPreference('hideNav',hide)
+ if(page!=='library')navPreference('hideNav',hide)
 }
 document.addEventListener('click',e=>{
  if(!account.contains(e.target)||e.target.closest('[data-go]'))account.open=false
@@ -369,6 +391,11 @@ document.addEventListener('keydown',e=>{
  }
  if(dispatch.enabled&&(e.metaKey||e.ctrlKey)&&!e.shiftKey&&!e.altKey&&e.key.toLowerCase()==='k'){
    e.preventDefault()
+   if(page==='library'&&$('#qrSearch')){
+     if(view.classList.contains('focused'))$('#qrFocus')?.click()
+     delete view.dataset.reading
+     $('#qrSearch').focus();$('#qrSearch').select();return
+   }
    account.open=false
    if(drawer.matches){close();document.body.classList.add('left')}
    else if(document.body.hasAttribute('data-nav-hidden'))menu.click()

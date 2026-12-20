@@ -114,8 +114,16 @@ def listen(j):
             mid = str(m['id'])
             if not mid.isascii() or not mid.isdigit():
                 raise ValueError()
-        except Exception:
-            update(j,phase='join_failed')
+        except Exception as exc:
+            if isinstance(exc,lib['MeetingError']):
+                reason = str(exc)
+            elif isinstance(exc,subprocess.TimeoutExpired):
+                reason = '飞书请求超时，请先核对参会列表再决定是否重试'
+            elif isinstance(exc,(KeyError,TypeError,ValueError)):
+                reason = '飞书响应中没有有效会议 ID，请核对参会列表'
+            else:
+                reason = 'Mini 未能执行入会命令，请检查机器人配置和 CLI'
+            update(j,phase='join_failed',joinError=reason)
             return
         with lock:
             update(j, mid=mid, title=m.get('topic',''), phase='stopping' if
@@ -123,29 +131,37 @@ def listen(j):
     fails = 0
     start = []
     while True:
+        started = time.monotonic()
         try:
             data = call('events','--meeting-id',j['mid'],'--page-all','--page-size','100',*start)
             current = rows(j)
+            previous = current.copy()
             lib['merge'](current, data, j['mid'])
-            save(folder(j)/'captions.json', json.dumps(current,ensure_ascii=False))
+            if previous != current:
+                save(folder(j)/'captions.json', json.dumps(current,ensure_ascii=False))
             fails = 0
-            update(j,count=len(current),delayed=False)
+            if previous != current or j.get('delayed') or j['count'] != len(current):
+                update(j,count=len(current),delayed=False,syncError='',
+                       captionVersion=j.get('captionVersion',0)+1)
             if data['meeting'].get('status') in ('ended','finished','end') or data['meeting'].get('end_time'):
                 finish(j,True)
                 return
             if current:
                 stamp = max(r['start'] for r in current.values())
                 start = ['--start',str(int(lib['datetime'].fromisoformat(stamp).timestamp())-90)]
-        except Exception:
+        except Exception as exc:
             fails += 1
-            update(j,delayed=True)
-        if fails>=3 or time.time()>=j['deadline'] or j['phase']=='stopping':
+            reason = str(exc) if isinstance(exc,lib['MeetingError']) else type(exc).__name__
+            update(j,delayed=True,syncError=reason)
+        if fails>=5 or time.time()>=j['deadline'] or j['phase']=='stopping':
             finish(j)
             return
-        for _ in range(15):
-            if time.time()>=j['deadline'] or j['phase']=='stopping':
-                break
-            time.sleep(1)
+        # Aim for three seconds between starts, with backoff on transient failures.
+        wait = min(15, 3 * 2**(fails-1)) if fails else max(1, 3-(time.monotonic()-started))
+        while wait > 0 and time.time()<j['deadline'] and j['phase']!='stopping':
+            step = min(1, wait)
+            time.sleep(step)
+            wait -= step
 
 
 def launch(fn,j):
@@ -153,7 +169,7 @@ def launch(fn,j):
 
 
 def parse(value):
-    links = set(re.findall(r'https://vc\.feishu\.cn/j/([0-9]{9,12})(?![0-9])', value))
+    links = set(re.findall(r'https://vc\.feishu\.cn/j/([0-9]{9})(?![0-9])', value))
     ids = set(re.findall(r'(?:会议\s*(?:ID|号)|会议号码)\s*[:：]?\s*([0-9]{3}\s*[0-9]{3}\s*[0-9]{3})(?![0-9])',value,re.I))
     numbers = links | {''.join(i.split()) for i in ids}
     if len(numbers)==1:
@@ -182,7 +198,7 @@ def request(owner, req):
                 if not 1<=minutes<=240 or len(focus)>400:
                     raise ValueError()
             except Exception:
-                return dict(error='请提供一个飞书会议号或官方入会链接，并检查时长')
+                return dict(error='请提供一个 9 位飞书会议号或官方入会链接，并检查时长')
             role=next((r for r in experts['profiles'](HOME,owner) if r['id']==req.get('expert','meeting')),None)
             if not role or not role['meeting']:
                 return dict(error='请在专家中心启用飞书参会')
