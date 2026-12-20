@@ -1,0 +1,143 @@
+package daemon
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// Magpie reports the last upstream error to ZCode. Only annotate the human
+// comment, after Multica has classified the original failure and handled resume.
+func fleetMagpieFailure(task Task, provider, model, session string, start time.Time, msg string) string {
+	if task.WorkspaceSlug != "easyfleet" || task.ChatSessionID == "" || task.ChatChannelType != "" ||
+		provider != "zcode" || !strings.HasPrefix(model, "magpie/auto/") || session == "" ||
+		!strings.Contains(msg, "model_request_failed") {
+		return msg
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return msg
+	}
+	now := time.Now()
+	// Log names use the Mac's local date, including when a turn spans midnight.
+	for _, day := range []time.Time{now, now.AddDate(0, 0, -1)} {
+		name := filepath.Join(home, ".config", "magpie", "routing", day.Format("2006-01-02")+".jsonl")
+		hint := fleetMagpieLog(name, strings.TrimPrefix(model, "magpie/"), strings.TrimPrefix(session, "sess_"), start, now, msg)
+		if hint != "" {
+			return hint
+		}
+		if day.Format("2006-01-02") == start.Format("2006-01-02") {
+			break
+		}
+	}
+	return msg
+}
+
+type fleetMagpieRecord struct {
+	Time                  time.Time
+	Agent, Session, Error string
+	Status                int
+	Done                  bool
+	Group                 struct{ Ref string }
+	Order                 []struct{ ID, Provider string }
+	Tries                 []struct {
+		ID, Fail, Error string
+		Status          int
+	}
+}
+
+// Read only a bounded tail of the local log. A log entry must match this
+// session, group, turn and error. Never forward log text, IDs, URLs or prompts.
+func fleetMagpieLog(name, model, session string, start, end time.Time, msg string) string {
+	stat, err := os.Lstat(name)
+	if err != nil || !stat.Mode().IsRegular() {
+		return ""
+	}
+	f, err := os.Open(name)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	const limit = 1 << 20
+	skip := max(stat.Size()-limit, 0)
+	data, err := io.ReadAll(io.NewSectionReader(f, skip, limit))
+	if err != nil {
+		return ""
+	}
+	for len(data) > 0 {
+		i := bytes.LastIndexByte(data, '\n')
+		line := data[i+1:]
+		if i < 0 && skip > 0 {
+			break
+		}
+		data = data[:max(0, i)]
+		if !bytes.Contains(line, []byte(session)) {
+			continue
+		}
+		var rec fleetMagpieRecord
+		if json.Unmarshal(line, &rec) != nil || rec.Agent != "zcode" || rec.Session != session || rec.Group.Ref != model ||
+			rec.Time.Before(start) || rec.Time.After(end) || !rec.Done || rec.Status < 400 || rec.Error == "" ||
+			!strings.Contains(msg, rec.Error) {
+			continue
+		}
+		return rec.summary()
+	}
+	return ""
+}
+
+func (r fleetMagpieRecord) summary() string {
+	labels := map[string]string{"zcode": "ZCode", "ea-easycode": "EasyCode", "workbuddy": "WorkBuddy",
+		"codex": "Codex", "gemini": "Gemini", "antigravity": "Antigravity", "claude": "Claude"}
+	names := map[string]string{}
+	for i, m := range r.Order {
+		names[m.ID] = labels[m.Provider]
+		if names[m.ID] == "" {
+			names[m.ID] = fmt.Sprintf("渠道 %d", i+1)
+		}
+	}
+	var lines []string
+	seen := map[string]bool{}
+	for _, t := range r.Tries {
+		label := names[t.ID]
+		if label == "" || (t.Status < 400 && t.Fail == "" && t.Error == "") {
+			continue
+		}
+		text := strings.ToLower(t.Error)
+		reason := "请求失败"
+		switch {
+		case strings.Contains(text, "127.0.0.1:7890") && (strings.Contains(text, "refused") || strings.Contains(text, "econnrefused")):
+			reason = "本机代理 7890 拒绝连接，请检查 Clash 或自动代理设置"
+		case t.Fail == "proxy" || strings.Contains(text, "proxyconnect"):
+			reason = "代理连接失败，请检查执行设备网络"
+		case strings.Contains(text, "easycode catalog unavailable"):
+			reason = "模型目录暂时不可用"
+		case strings.Contains(text, "desktop keeps its sign-in encrypted"):
+			reason = "无法读取桌面端登录信息，需在 Magpie 中通过浏览器授权"
+		case t.Status == 401 || t.Status == 403:
+			reason = "请检查账号授权和模型权限"
+		case t.Status == 429:
+			reason = "请求过于频繁或额度不足"
+		case strings.Contains(text, "timeout") || strings.Contains(text, "timed out"):
+			reason = "连接超时"
+		case t.Status >= 500:
+			reason = "服务暂时不可用"
+		}
+		if t.Status >= 400 && t.Status <= 599 {
+			reason += fmt.Sprintf("（HTTP %d）", t.Status)
+		}
+		detail := label + " · " + reason
+		if !seen[detail] {
+			lines = append(lines, "- "+detail)
+			seen[detail] = true
+		}
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	return "Magpie 自动路由失败，按尝试顺序列出原因。\n\n" + strings.Join(lines, "\n")
+}

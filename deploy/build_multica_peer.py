@@ -119,11 +119,13 @@ func TestFleetChatLock(t *testing.T) {
         if package!=source:
             replacements[str(package/name)] = replacements.pop(str(source/name))
     templates=Path(__file__).parent/'multica'
-    for name in ('images.go','images_test.go'):
+    for name in ('images.go','images_test.go','magpie.go','magpie_test.go'):
         overlay('fleet_'+name,(templates/(name+'.tmpl')).read_text())
     start='prompt, skillInvocation := buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)'
     opts='execOpts := agent.ExecOptions{'
+    annotate='errMsg = annotateCodexRetiredCompaction(errMsg, provider)'
     patch('daemon.go',[
+        (annotate,annotate+'\n errMsg = fleetMagpieFailure(task, provider, execOpts.Model, result.SessionID, fleetTurnStart, errMsg)'),
         (start,'''imageProvider:=provider
         if usesCustomProfileCommand && (provider=="pi" || provider=="claude") {
             switch filepath.Base(entry.Path) {
@@ -134,7 +136,7 @@ func TestFleetChatLock(t *testing.T) {
         fleetImages, imageErr := d.client.fleetImages(ctx, &task, imageProvider, taskTempDir)
         if imageErr!=nil {return TaskResult{},imageErr}
         '''+start),
-        (opts,opts+'\nFleetImages: fleetImages,'),
+        (opts,'fleetTurnStart := time.Now()\n'+opts+'\nFleetImages: fleetImages,'),
     ])
     agent=server/'pkg/agent'
     field='type ExecOptions struct {'
@@ -163,7 +165,7 @@ func TestFleetChatLock(t *testing.T) {
     def run(*args):
         subprocess.run(args,cwd=server,check=True)
     run('go','test','-overlay',manifest,'-run','TestFleet|Test.*LocalDirectoryLock|Test.*APITransport','./internal/daemon','./internal/cli','./pkg/agent')
-    flags = '-s -w -X main.version=0.15.1 -X main.commit='+revision[:9]+'-fleet -X main.buildCommit='+revision
+    flags = '-s -w -X main.version=0.15.1+fleet.routing.1 -X main.commit='+revision[:9]+'-fleet -X main.buildCommit='+revision
     import os
     env=dict(os.environ)
     if env.get('FLEET_TARGET_LINUX')=='1':env.update(GOOS='linux',GOARCH='amd64',CGO_ENABLED='0')

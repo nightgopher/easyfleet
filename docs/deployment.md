@@ -84,6 +84,14 @@ python3 deploy/build_multica_peer.py "$MULTICA_SERVER_DIR" "$OUTPUT" "$MULTICA_H
 
 省略最后两个参数时沿用系统网络。使用代理的终端应将 Multica 私网域名加入 NO_PROXY 和 no_proxy。同步更新守护进程和命令行使用的二进制，确认没有运行和排队任务后再重启。用对应 profile 验证 workspace list 和 issue list。升级上游版本时需重新核对补丁。
 
+**ZCode 使用本机 Magpie 自动路由时的排查**
+
+执行工具仍是 ZCode。选择 `magpie/auto/…` 后，模型请求可能依次尝试多个供应渠道。执行端在收到 `model_request_failed` 时，会从执行用户的 `~/.config/magpie/routing/YYYY-MM-DD.jsonl` 读取文件末尾最多 1 MiB，跨午夜时也检查前一天。只有工具、会话、路由组、本轮时间和末次错误全部匹配才把各渠道的失败原因按首次出现顺序展示。重复项合并，提示只使用预设文案和 HTTP 状态码。没有匹配记录时保留原错误。此功能仅限 EasyFleet 私聊，不改重试、失败分类或续聊策略，也不会更新历史消息。
+
+在执行设备上用 `magpie groups` 核对成员，`magpie group auto skip` 查看已排除的供应商。要排除 WorkBuddy，把 `workbuddy` 连同原有排除项一起传给 `magpie group auto skip`。这只影响自动发现的组，手动渠道保留。只剩一个供应商的自动组会消失，已有会话需改选对应的直连模型。恢复时重新传入之前的列表，原列表为空才使用 `magpie group auto skip none`。
+
+切换网络时，检查执行端、本机 Magpie 和独立供应商适配器各自的启动环境。分别设置 HTTPS 代理并让本机与私网地址直连。macOS 上 Multica 会在启动时刷新自己管理的登录项。需要自定义环境时，使用独立管理的 LaunchAgent，并在重启服务后复核磁盘配置、实际进程环境和模型请求。
+
 两个构建都让 easyfleet 工作区的原目录会话使用 Multica 目录锁。同一目录一次执行一个任务，包括只读提问。普通开发在原目录执行，无需另开 Issue。其他工作区沿用上游逻辑。
 
 单会话执行时按 Enter 加入服务端队列。编辑会把待执行消息取回输入框，重新发送后入队。立即补充仅在执行端支持时显示。验收时检查刷新后队列、优先顺序、移除、自动接续和停止本轮。队列操作需同步部署工作台网关与网页。
