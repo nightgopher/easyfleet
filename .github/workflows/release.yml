@@ -96,12 +96,15 @@ jobs:
           go-version: '1.24'
 
       - name: Import Apple Developer ID certificate
-        if: ${{ secrets.MACOS_CERTIFICATE != '' }}
         env:
           MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
           MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
         run: |
           set -euo pipefail
+          if [ -z "${MACOS_CERTIFICATE:-}" ]; then
+            echo "No MACOS_CERTIFICATE secret; skipping certificate import."
+            exit 0
+          fi
           KEYCHAIN="$RUNNER_TEMP/easyfleet-signing.keychain-db"
           KEYCHAIN_PASS="$(openssl rand -base64 24)"
           CERT_FILE="$RUNNER_TEMP/cert.p12"
@@ -118,12 +121,15 @@ jobs:
         env:
           TAG: ${{ needs.meta.outputs.tag }}
           VERSION: ${{ needs.meta.outputs.version }}
-          ALLOW_UNSIGNED: ${{ secrets.MACOS_CERTIFICATE == '' && '1' || '0' }}
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
           set -euo pipefail
+          if [ -z "${MACOS_CERTIFICATE:-}" ]; then
+            export ALLOW_UNSIGNED=1
+          fi
           mkdir -p dist-dmg
           CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w -X main.version=${TAG}" -o dist-dmg/easyfleet-arm64 .
           CGO_ENABLED=0 GOOS=darwin GOARCH=amd64 go build -trimpath -ldflags="-s -w -X main.version=${TAG}" -o dist-dmg/easyfleet-amd64 .
