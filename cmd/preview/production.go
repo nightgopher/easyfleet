@@ -353,6 +353,10 @@ func production(mc http.Handler) http.Handler {
 					meetings(w, r, mc)
 					return
 				}
+				if post && sub == "/project-action" {
+					projectAction(w, r, mc, localGrant)
+					return
+				}
 				if post && sub == "/project-model" {
 					pool.grants(w, r, mc, localGrant)
 					return

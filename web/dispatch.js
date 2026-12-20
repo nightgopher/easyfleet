@@ -21,6 +21,16 @@ const dispatch = (() => {
   const privatePreset=(a,r)=>a.workspace_id===workspace.id&&a.owner_id===user.id&&
     a.permission_mode==='private'&&!a.archived_at&&a.runtime_id===r.id
   const sameConfig=(a,m,l)=>(a.model||'')===m&&(a.thinking_level||'')===l
+  const sameModel=(a,r,m)=>!!a&&a.runtime_id===r.id&&(a.model||'')===m
+  const turnEffort=r=>policy?.serverContext&&policy.turnEffort&&r.metadata?.capabilities?.includes('easyfleet-chat-effort-v1')
+  const effortUpgrade='请先升级工作台和设备执行端，才能在原对话调整思考强度'
+  function effortFields(key,r,m,l,once=false){
+    const a=bound(chat(key))
+    if(!sameModel(a,r,m))throw Error('执行配置已变化，请刷新')
+    if(sameConfig(a,m,l)&&!once)return {}
+    if(!turnEffort(r))throw Error(effortUpgrade)
+    return {fleet_effort:{runtime:r.id,model:m,level:l,once}}
+  }
   function findPreset(r,m,l,root){
     const linked=root?members(root).map(k=>bound(chat(k))).filter(Boolean):[]
     return [...linked,...agents].find(a=>privatePreset(a,r)&&sameConfig(a,m,l))
@@ -268,6 +278,9 @@ const dispatch = (() => {
       if(seq===routeSeq){checking=false;controls()}
     }
   }
+  const localMode=()=>workspace?.id==='ws-local'
+  let archivedProjects=[],projectSeq=0
+  const archivedProject=key=>archivedProjects.find(p=>p.id===key)
   let projects=[], projectID='', projectIssue='', resources=[], resourceSeq=0, resourceError=''
   const projectByID=key=>projects.find(p=>p.id===key)
   const recentAgents=()=>[...sessions].sort((a,b)=>(b.updated_at||'').localeCompare(a.updated_at||'')).map(bound).filter(a=>a&&!a.archived_at&&a.owner_id===user.id&&a.permission_mode==='private')
@@ -280,12 +293,29 @@ const dispatch = (() => {
     }
     return choices[0]||group[0]
   }
-  async function loadProjects(){
+  // Keep a confirmed write visible even if the following list request fails.
+  async function loadProjects(saved){
+    const seq=++projectSeq
+    if(saved){
+      projects=projects.filter(p=>p.id!==saved.id)
+      archivedProjects=archivedProjects.filter(p=>p.id!==saved.id)
+      const group=saved.archived_at?archivedProjects:projects
+      group.unshift(saved)
+    }
     try{
-      const data=await call('/projects')
-      projects=(data.projects||[]).filter(p=>p.workspace_id===workspace.id&&!p.archived_at)
+      const rows=[]
+      for(;;){
+        const data=await call('/projects?include_archived=true'+(rows.length?'&offset='+rows.length:''))
+        if(seq!==projectSeq)return
+        if(!Array.isArray(data.projects)||data.has_more&&!data.projects.length)throw Error()
+        rows.push(...data.projects)
+        if(!data.has_more)break
+      }
+      const ownSpace=rows.filter(p=>p.workspace_id===workspace.id)
+      projects=ownSpace.filter(p=>!p.archived_at)
+      archivedProjects=ownSpace.filter(p=>p.archived_at)
       projectIssue=''
-    }catch{projectIssue='项目列表加载失败，请刷新'}
+    }catch{if(seq===projectSeq)projectIssue='项目列表加载失败，请刷新'}
   }
   async function loadResources(){
     const seq=++resourceSeq
@@ -304,6 +334,7 @@ const dispatch = (() => {
   const localDir=(r=selected)=>dirs().find(d=>d.daemon_id&&d.daemon_id===r?.daemon_id)
   function projectWarning(){
     if(!projectID)return ''
+    if(archivedProject(projectID))return '项目已归档，请在项目空间恢复后继续'
     if(!projectByID(projectID))return '项目不可用，请检查项目访问权限'
     if(resourceError)return resourceError
     if(!current&&!auto()&&preparation?.key===selectionKey(selected)&&preparation.message)return preparation.message
@@ -320,7 +351,8 @@ const dispatch = (() => {
   // Paths are rebuilt on the target host, never copied from the source machine.
   const deviceName=id=>{const r=runtimes.find(x=>x.daemon_id===id);return r?host(r):'未连接设备'}
   const resourceURL=id=>'/projects/'+encodeURIComponent(id)+'/resources'
-  const bindings=async id=>(await call(resourceURL(id))).resources.filter(v=>v.resource_type==='local_directory').map(v=>v.resource_ref)
+  const directoryLinks=async id=>(await call(resourceURL(id))).resources.filter(v=>v.resource_type==='local_directory')
+  const bindings=async id=>(await directoryLinks(id)).map(v=>v.resource_ref)
   async function inspectDir(dir){
     const daemon=dir.daemon_id
     let parts=dir.parts
@@ -452,17 +484,39 @@ const dispatch = (() => {
     const q=s=>d.querySelector(s),status=q('[role=status]')
     let refs=[],known=[],seq=0,saving=false
     q('button').onclick=()=>d.close()
+    const refreshCard=()=>{
+      const el=Array.from(view.querySelectorAll('.versions')).find(el=>el.dataset.proj===project.id)
+      if(el)projectStatus(project,el)
+    }
     d.onclose=()=>{seq++;d.remove()}
     d.showModal()
     async function reload(){
       const ticket=++seq
       status.textContent='正在核对设备目录…'
-      q('#candidate').replaceChildren();q('#addCopy').replaceChildren()
+      q('#candidate').replaceChildren();q('#addCopy').replaceChildren();q('#boundCopies').replaceChildren()
       try{
-        refs=await bindings(project.id)
-        known=await Promise.all(refs.map(dir=>inspectDir(dir).catch(()=>null)))
+        const links=await directoryLinks(project.id)
         if(ticket!==seq)return
-        q('#boundCopies').innerHTML=refs.map((dir,i)=>known[i]?copyLine(known[i]):'<p>'+esc(deviceName(dir.daemon_id))+' · 目录暂不可核对</p>').join('')||'<p>还没有关联设备目录。</p>'
+        refs=links.map(v=>v.resource_ref)
+        const bound=q('#boundCopies')
+        bound.innerHTML=refs.map((dir,i)=>'<div class="boundDir"><div data-copy-info><b>'+esc(deviceName(dir.daemon_id))+'</b><br>'+esc(dir.local_path)+'</div>'+
+          (!inline&&ownProject(project)&&links[i].id?'<button data-detach="'+i+'">解除关联</button>':'')+'</div>').join('')||'<p>还没有关联设备目录。</p>'
+        bound.onclick=e=>{
+          const b=e.target.closest('[data-detach]')
+          if(!b||saving)return
+          const i=b.dataset.detach,dir=refs[i]
+          changeProject(project,'detach',{resource:links[i].id,daemon:dir.daemon_id,path:dir.local_path},()=>{
+            refreshCard()
+            if(d.open)reload()
+          })
+        }
+        const copies=await Promise.all(refs.map(dir=>inspectDir(dir).catch(()=>null)))
+        if(ticket!==seq)return
+        known=copies
+        bound.querySelectorAll('[data-copy-info]').forEach((el,i)=>{
+          if(known[i])el.innerHTML=copyLine(known[i])
+          else el.insertAdjacentHTML('beforeend','<small> · 目录暂不可核对</small>')
+        })
         const free=machines.filter(r=>!refs.some(dir=>dir.daemon_id===r.daemon_id))
         const locked=known.some(x=>!x)||refs.some(v=>v.execution_mode==='worktree')
         status.textContent=locked?'请先恢复目录连接。独立工作树暂不支持自动关联。':!free.length?'在线设备都已关联。':'只关联已有目录，不会复制文件。后续任务可能直接修改此目录。'
@@ -500,7 +554,7 @@ const dispatch = (() => {
             const fresh=await Promise.all([...latest,{...target,local_path:c.local_path}].map(inspectDir))
             if(JSON.stringify(fresh)!==JSON.stringify([...known,c])||!d.open||ticket!==seq)throw Error()
             await call(resourceURL(project.id),{resource_type:'local_directory',resource_ref:{daemon_id:r.daemon_id,local_path:c.local_path,execution_mode:'in_place'}})
-            toast('已关联 '+host(r))
+            refreshCard();toast('已关联 '+host(r))
             if(inline&&page==='agent'&&project.id===projectID&&!current){
               d.close();resetRoute();await loadResources();controls();return
             }
@@ -565,10 +619,70 @@ const dispatch = (() => {
     }
     update()
   }
-  function projectList(){return '<div id="projectList">'+projects.map(p=>{
-        const chats=visibleSessions().filter(s=>s.project_id===p.id&&!pref(s).hidden)
-        return '<section class="box"><div class="section"><b>'+esc(p.title)+'</b><button data-startproject="'+esc(p.id)+'">'+icon('plus')+'新对话</button></div><small>'+(p.visibility==='private'?'私有项目':'工作区项目')+' · '+chats.length+' 个对话</small>'+(p.visibility==='private'?'<button data-copies="'+esc(p.id)+'">'+icon('folder')+'设备目录</button>':'')+(ownProject(p)?'<button data-modelgrant="'+esc(p.id)+'">模型授权</button>':'')+'<div class="versions" data-proj="'+esc(p.id)+'"></div>'+chats.map(s=>'<button class="projectChat" data-session="'+esc(s.id)+'">'+icon('messages-square')+esc(caption(s))+'</button>').join('')+'</section>'
-      }).join('')+'</div>'}
+  const projectArchive=()=>page==='projects'&&id==='archived'
+  const projectChats=p=>visibleSessions().filter(s=>s.project_id===p.id&&!pref(s).hidden)
+    .sort((a,b)=>(b.updated_at||b.created_at||'').localeCompare(a.updated_at||a.created_at||''))
+  function projectList(){
+    const past=projectArchive(),items=past?archivedProjects:projects
+    const cards=items.map(p=>{
+      const chats=projectChats(p),key=esc(p.id),mine=ownProject(p)
+      const action=(op,label)=>'<button data-project-action="'+op+'" data-project-id="'+key+'">'+label+'</button>'
+      const start=past?(mine?action('restore','恢复项目'):''):'<button data-startproject="'+key+'">'+icon('plus')+'新对话</button>'
+      const controls=past?'':(p.visibility==='private'&&!localMode()?'<button data-copies="'+key+'">'+icon('folder')+'设备目录</button>':'')+
+        (mine?(!localMode()?'<button data-modelgrant="'+key+'">模型授权</button>':'')+action('rename','重命名')+action('archive','移除项目'):'')
+      const list=chats.map(s=>'<button class="projectChat" data-session="'+esc(s.id)+'">'+icon('messages-square')+esc(caption(s))+'</button>')
+      return '<section class="box" data-project-card="'+key+'"><div class="section"><b>'+esc(p.title)+'</b>'+start+'</div>'+
+        '<small>'+(p.visibility==='private'?'私有项目':'工作区项目')+' · '+chats.length+' 个对话'+(past?' · 已归档':'')+'</small>'+
+        (controls?'<div class="projectActions">'+controls+'</div>':'')+
+        (past||localMode()?'':'<div class="versions" data-proj="'+key+'"></div>')+
+        list.slice(0,4).join('')+(list.length>4?'<details><summary>其余 '+(list.length-4)+' 个对话</summary>'+list.slice(4).join('')+'</details>':'')+'</section>'
+    })
+    const empty=past?'暂无已归档的项目':'还没有项目，可在下方新建'
+    return '<div id="projectList">'+(cards.join('')||(!projectIssue?'<p class="zero">'+empty+'</p>':''))+'</div>'
+  }
+  function changeProject(p,action,dir,afterDetach){
+    if(!ownProject(p))return
+    const label={archive:'移除项目',restore:'恢复项目',rename:'重命名',detach:'解除关联'}[action]
+    const {dialog,body,status}=quietDialog(label+' · '+p.title)
+    dialog.classList.add('projectChange')
+    const notice={
+      archive:'归档后，项目和对话会从常用列表移到「已归档」。文件、目录关联和历史记录都会保留。'+
+        (localMode()?'':'此操作对项目成员生效，会暂停向该项目创建工单的自动化。'),
+      restore:'项目和对话将回到常用列表。'+(localMode()?'':'已暂停的自动化需要在 Multica 手动恢复。'),
+      rename:'只修改项目显示名称，设备上的文件夹名称保持不变。',
+      detach:'此设备将不再使用下列项目目录。设备上的文件会保留。解除最后一个目录后，后续任务可能在独立工作区执行。'
+    }
+    body.innerHTML='<p>'+notice[action]+'</p>'+(dir?'<p><b>'+esc(deviceName(dir.daemon))+'</b><br>'+esc(dir.path)+'</p>':'')+
+      '<form>'+(action==='rename'?'<label>项目名称<input name="title" maxlength="100" required></label>':'')+
+      '<div class="roleActions"><button type="button">取消</button><button class="primary" type="submit">'+(action==='archive'?'确认归档':action==='rename'?'保存名称':label)+'</button></div></form>'
+    const form=body.querySelector('form'),input=form.querySelector('input'),submit=form.querySelector('[type=submit]')
+    const close=dialog.querySelector('.section button')
+    const validate=()=>{submit.disabled=!!input&&(!input.value.trim()||input.value.trim()===p.title)}
+    if(input){input.value=p.title;input.oninput=validate;input.select();validate()}
+    form.querySelector('[type=button]').onclick=()=>dialog.close()
+    dialog.oncancel=e=>{if(form.inert)e.preventDefault()}
+    form.onsubmit=async e=>{
+      e.preventDefault()
+      if(form.inert||submit.disabled)return
+      form.inert=close.disabled=true
+      status.textContent='正在核对项目并保存…'
+      try{
+        const title=input?.value.trim()
+        const result=await call('/project-action',{project:p.id,action,expected:p.title,...(input?{title}:{}),...dir})
+        if(action!=='detach'&&(result?.id!==p.id||result.workspace_id!==workspace.id||!!result.archived_at!==(action==='archive')||input&&result.title!==title))throw Error()
+        dialog.close()
+        if(action==='detach'){afterDetach();toast('已解除目录关联，设备文件已保留');return}
+        await loadProjects(result)
+        historyList()
+        if(page==='projects'){saveProjectDraft?.();projectPage()}
+        const paused=result.paused_autopilot_ids?.length
+        toast(projectIssue?'已保存，请刷新项目列表':action==='archive'?'已移至「已归档」'+(paused?'，已暂停 '+paused+' 个自动化':''):action==='restore'?'已恢复项目':'已更新项目名称')
+      }catch(err){
+        status.textContent=({403:'仅私有项目创建者可操作，请确认登录状态。',409:'项目或目录已变化，请关闭并刷新后再操作。',412:'项目还有执行中或排队的对话，请结束后再操作。',423:'项目模型授权仍生效或状态不一致，请先在「模型授权」核对并撤销。',503:'暂时无法核对模型授权，请稍后重试。'})[err.status]||'未确认操作结果，请刷新核对后再试。'
+        close.disabled=form.inert=false
+      }
+    }
+  }
   let projectDraft=null,saveProjectDraft=null
   function loginLink(){
     return window.fleetApiOrigin?'<a class="primary" href="'+esc(window.fleetApiOrigin)+'/" target="_blank" rel="noopener noreferrer">打开 Multica 登录</a> ':''
@@ -675,12 +789,14 @@ const dispatch = (() => {
   }
   function projectPage(){
     if(problem){view.innerHTML='<div class="blank"><h2>'+esc(problem)+'</h2>'+loginLink()+'<button data-reload>重新加载</button></div>';return}
-    const issue=problem||projectIssue
+    const issue=problem||projectIssue,past=projectArchive()
     const machines=[...new Map(runtimes.filter(r=>live(r)&&r.daemon_id).map(r=>[r.daemon_id,r])).values()]
-    view.innerHTML='<div class="section"><h1>我的项目</h1><button id="projectKnowledge">知识库</button><button id="addProject">＋ 新建项目</button><button id="syncProjects">'+icon('refresh-cw')+'刷新</button></div>'+
+    view.innerHTML='<div class="section projectHeader"><h1>'+(past?'已归档项目':'我的项目')+'</h1><button id="projectKnowledge" '+(past||localMode()?'hidden':'')+'>知识库</button>'+
+      '<button data-go="'+(past?'projects':'projects/archived')+'">'+(past?'返回我的项目':'已归档 · '+archivedProjects.length)+'</button>'+
+      '<button id="addProject" '+(past?'hidden':'')+'>＋ 新建项目</button><button id="syncProjects">'+icon('refresh-cw')+'刷新</button></div>'+
       (issue?'<p class="warning">'+esc(issue)+'</p>':'')+
       projectList()+
-      '<form id="projectForm"><h2>新建私有项目</h2>'+
+      '<form id="projectForm" '+(past?'hidden':'')+'><h2>新建私有项目</h2>'+
       '<label>关联设备<select name="daemon">'+option('','暂不绑定目录',true)+machines.map(r=>option(r.daemon_id,host(r),false)).join('')+'</select></label>'+
       '<div id="folders" hidden></div>'+
       '<label>项目名称<input required name="title" maxlength="100" placeholder="输入名称，或选择文件夹自动填写"></label>'+
@@ -689,6 +805,10 @@ const dispatch = (() => {
     for(const el of view.querySelectorAll('.versions'))projectStatus(projectByID(el.dataset.proj),el)
     const form=$('#projectForm'),daemon=form.elements.daemon,titleBox=form.elements.namedItem('title')
     const pane=$('#folders'),submit=form.querySelector('[type=submit]')
+    if(localMode()){
+      daemon.parentElement.hidden=form.elements.configureModel.parentElement.hidden=true
+      form.querySelector('small').textContent='仅保留在本次本地体验中'
+    }
     let chosen=null,auto='',saving=false
     saveProjectDraft=()=>{projectDraft={name:titleBox.value,daemon:daemon.value,chosen,auto,configure:form.elements.configureModel.checked}}
     const fill=name=>{
@@ -699,7 +819,7 @@ const dispatch = (() => {
       daemon.disabled=titleBox.disabled=$('#syncProjects').disabled=saving
       for(const b of pane.querySelectorAll('button'))b.disabled=saving
     }
-    $('#addProject').onclick=()=>{form.scrollIntoView({block:'center'});daemon.focus({preventScroll:true})}
+    $('#addProject').onclick=()=>{form.scrollIntoView({block:'center'});(localMode()?titleBox:daemon).focus({preventScroll:true})}
     titleBox.oninput=update
     $('#projectKnowledge').onclick=()=>knowledgeDialog()
     $('#syncProjects').onclick=async()=>{
@@ -725,6 +845,11 @@ const dispatch = (() => {
       update()
     }
     $('#projectList').onclick=e=>{
+      const action=e.target.closest('[data-project-action]')
+      if(action&&!saving){
+        const pid=action.dataset.projectId
+        return changeProject(past?archivedProject(pid):projectByID(pid),action.dataset.projectAction)
+      }
       const grant=e.target.closest('[data-modelgrant]')
       if(grant)return modelDialog(projectByID(grant.dataset.modelgrant))
       const key=e.target.closest('[data-copies]')?.dataset.copies
@@ -777,10 +902,10 @@ const dispatch = (() => {
         if(!form.isConnected)return
         const created=await call('/projects',payload)
         if(!created.id||created.workspace_id!==workspace.id)throw Error('请刷新检查项目')
-        await loadProjects()
+        await loadProjects(created)
         if(form.isConnected){
           const configure=form.elements.configureModel.checked
-          projectDraft=null;projectPage()
+          projectDraft=null;projectPage();historyList()
           if(configure)modelDialog(projectByID(created.id))
         }
         toast('已创建项目 · '+payload.title)
@@ -1808,12 +1933,13 @@ const dispatch = (() => {
   const rootOf=k=>groupOf(k)?.root||k
   const members=k=>groupOf(k)?.members||[k]
   const primary=k=>groupOf(k)?.default||k
-  const labelFor=k=>{
+  const sessionLevel=k=>timeline.findLast(m=>m.source===k&&m.role==='user'&&!m.once)?.level??bound(chat(k))?.thinking_level??''
+  const labelFor=(k,level=sessionLevel(k))=>{
     const a=bound(chat(k)),r=target(a)
-    return r?[host(r),tool(r),a.model,a.thinking_level&&('强度 '+(levelNames[a.thinking_level]||a.thinking_level))].filter(Boolean).join(' · '):'执行端不可用'
+    return r?[host(r),tool(r),a.model,level&&('强度 '+(levelNames[level]||level))].filter(Boolean).join(' · '):'执行端不可用'
   }
   const visibleSessions=()=>sessions.filter(s=>rootOf(s.id)===s.id||!chat(rootOf(s.id)))
-  const projectName=s=>s.project_id?(projectByID(s.project_id)?.title||'项目不可用'):'临时工作区'
+  const projectName=s=>s.project_id?(projectByID(s.project_id)?.title||archivedProject(s.project_id)?.title||'项目不可用'):'临时工作区'
   async function loadLinks(){
     try{const data=await call('/threads');if(!data||Array.isArray(data))throw Error()
       links=data;threadReady=true
@@ -1825,7 +1951,19 @@ const dispatch = (() => {
       const path='/chat/sessions/'+encodeURIComponent(k)
       const task=await call(path+'/pending-task')
       const messages=await call(path+'/messages')||[]
-      return {k,task,messages:messages.map(m=>messageRow(m,k))}
+      const base=bound(chat(k))?.thinking_level||'',levels=new Map()
+      let level=base
+      return {k,task,messages:messages.map(m=>{
+        const row=messageRow(m,k)
+        if(m.role==='user'){
+          const match=row.locationInfo?.match(/\nEasyFleet-Thinking-Level(-Once)?: (-|[A-Za-z0-9][A-Za-z0-9_.-]{0,63})$/)
+          level=match?(match[2]==='-'?'':match[2]):base
+          if(match?.[1])row.once=true
+          if(m.task_id)levels.set(m.task_id,level)
+        }
+        row.level=levels.get(m.task_id)??level
+        return row
+      })}
     }))
     return {tasks:rows.filter(r=>r.task?.task_id).map(r=>({...r.task,source:r.k})),
       messages:rows.flatMap(r=>r.messages).sort((a,b)=>Date.parse(a.created_at)-Date.parse(b.created_at))}
@@ -1846,6 +1984,7 @@ const dispatch = (() => {
       progress&&excerpt(progress.content)?'## 最近进展（摘录，待核对）\n'+excerpt(progress.content):progress?'## 环境\n请在目标设备重新核对工作目录和运行环境。':''].filter(Boolean).join('\n\n')
   }
   function handoff(once=false,quick=false,nextAgent=null){
+    if(archivedProject(projectID))return toast('请先在项目空间恢复此项目')
     const sameDevice=r=>!!selected?.daemon_id&&r?.daemon_id===selected.daemon_id
     if(nextAgent&&(!sameDevice(nextAgent)||!live(nextAgent)))return toast('请选择本机在线的 Agent')
     if(quick&&!nextAgent&&(!selected||!live(selected)))return toast('当前工具离线，请使用切换 / 交接')
@@ -2010,6 +2149,7 @@ const dispatch = (() => {
       const preferred=[bound(chat(origin)),...members(root).map(k=>bound(chat(k))),...recentAgents(),...agents]
         .find(a=>a&&privatePreset(a,r)&&(a.model||r.provider!=='zcode'))
       const item={r,m:preferred?.model||'',l:preferred?.thinking_level||'',models:[],loading:true}
+      if(r.id===selected?.id){item.m=model;item.l=effort}
       const key=machine(r)
       picked.set(key,item)
       const valid=()=>picked.get(key)===item&&d.isConnected
@@ -2044,33 +2184,37 @@ const dispatch = (() => {
         (levels.size?field('effort','接手思考强度',option('','默认强度',!l)+[...levels].map(([v,label])=>option(v,label,v===l)).join('')):'')+'</div>'
     }
     const existing=a=>members(root).find(k=>chat(k)?.agent_id===a?.id)
+    const inPlace=x=>!nextAgent&&x.r.id===selected?.id&&x.m===model
     function update(){
       const items=[...picked.values()]
-      const dest=items.map(x=>existing(findPreset(x.r,x.m,x.l,root)))
-      const invalid=items.map(issue).find(Boolean)||(members(root).length+dest.filter(k=>!k).length>12?'本对话已达执行配置上限，请新建对话':'')
+      const dest=items.map(x=>inPlace(x)?origin:existing(findPreset(x.r,x.m,x.l,root)))
+      const adjusting=items.length===1&&inPlace(items[0])&&items[0].l!==effort
+      const invalid=items.map(issue).find(Boolean)||(items.some(x=>inPlace(x)&&x.l!==effort&&!turnEffort(x.r))?effortUpgrade:
+        members(root).length+dest.filter(k=>!k).length>12?'本对话已达执行配置上限，请新建对话':'')
       const restricted=[...items.map(x=>x.r),...members(root).map(k=>target(bound(chat(k))))].some(r=>!r||policy?.hosts?.[r.daemon_id]?.bound!==false)
-      const allow=items.length===1&&!restricted
-      q('brief').hidden=items.length!==1||!!nextAgent
+      const allow=items.length===1&&!restricted&&!adjusting
+      q('brief').hidden=items.length!==1||!!nextAgent||adjusting
       q('includeRow').hidden=!allow||!!nextAgent
       q('brief').querySelector('summary').textContent=restricted?'交接摘要 · 仅供本机查看':'预览并确认交接摘要'
       q('note').readOnly=restricted
       if(!edited)q('note').value=items.length===1?summaryFor(dest[0]):''
       if(!allow)q('include').checked=false
       if(items.length!==1)q('brief').open=false
-      q('handoffInfo').textContent=invalid||(nextAgent?
+      q('handoffInfo').textContent=invalid||(adjusting?
+        (once?'仅本条调整思考强度，沿用当前对话。':'只调整思考强度，沿用当前对话和上下文。'):nextAgent?
         '设备和项目保持不变。'+(dest[0]?'继续使用该 Agent 已有的会话。':'新 Agent 只接收本条消息，不会自动读取之前的对话。'):
         (once?'本轮结束后仍由 '+labelFor(origin)+' 接收下一条。':'发送后使用所选配置，可随时切回。')+
         (restricted?' 含受限或未分类设备，仅发送本条消息。':items.length>1?' 并行发送同一条消息，不带历史。':'')+
         (dest.some(k=>!k)?' 新配置没有原对话记忆。':'')+(items.some(x=>!x.models.length)?' 未获取模型列表，使用已有配置或工具默认值。':''))
       const auto=prepared&&!once&&!q('nextTask').value.trim()
       q('nextTask').placeholder=auto?prepared:quick?'输入下一条消息，发送后使用新配置':'告诉接手的设备要做什么'
-      q('transferSend').textContent=quick?'切换并发送':items.length?(once?'仅本条发给 ':auto?'只读交接到 ':'交接给 ')+items.map(x=>host(x.r)).join('、'):'请选择设备'
+      q('transferSend').textContent=adjusting?'调整强度并发送':quick?'切换并发送':items.length?(once?'仅本条发给 ':auto?'只读交接到 ':'交接给 ')+items.map(x=>host(x.r)).join('、'):'请选择设备'
       q('usePrepared').hidden=!prepared||once||!!q('nextTask').value.trim()
       const reason=synchronizing?'正在安全同步…':!items.length?'请选择目标设备':versionBlocked?q('handoffError').textContent||q('versionCheck').textContent||'正在核对版本…':
-        invalid||(!once&&dest[0]===origin?(quick?'请选择其他模型或思考强度':'请选择其他设备、工具或模型'):
+        invalid||(!once&&!adjusting&&dest[0]===origin?(quick?'请选择其他模型或思考强度':'请选择其他设备、工具或模型'):
           needsAck&&!q('acceptVersion')?.checked?'请确认是否使用目标设备上的文件':
           !auto&&!q('nextTask').value.trim()?(quick?'请输入下一条消息':'请填写接手后要做的事'):'')
-      q('handoffHint').textContent=reason||(nextAgent?'':restricted?'受限设备仅发送本条消息，不附带历史摘要。':!q('include').checked&&dest.some(k=>!k)?'新会话仅发送本条消息，未附带历史摘要。':'')
+      q('handoffHint').textContent=reason||(nextAgent||adjusting?'':restricted?'受限设备仅发送本条消息，不附带历史摘要。':!q('include').checked&&dest.some(k=>!k)?'新会话仅发送本条消息，未附带历史摘要。':'')
       q('transferSend').disabled=!!reason||busy
     }
     function draw(){
@@ -2166,6 +2310,11 @@ const dispatch = (() => {
           if(note&&(!policy?.hosts?.[r.daemon_id]||policy.hosts[r.daemon_id].bound))throw Error('目标设备不允许接收摘要')
           if(issue(item))throw Error(issue(item))
           if(epoch!==turn)return
+          if(inPlace(item)){
+            item.key=origin
+            item.fields=effortFields(origin,r,item.m,item.l,once&&item.l!==effort)
+            continue
+          }
           item.a=await ensurePreset(r,item.m,item.l,root)
           item.key=existing(item.a)
           if(!item.key){
@@ -2175,21 +2324,22 @@ const dispatch = (() => {
           }
         }
         if(epoch!==turn)return
-        links=await call('/threads',{root,members:items.map(x=>x.key),default:origin})
+        const stay=items.length===1&&items[0].key===origin
+        if(!stay)links=await call('/threads',{root,members:items.map(x=>x.key),default:origin})
         if(epoch!==turn)return
         submitted=true
-        const results=await Promise.allSettled(items.map(x=>call('/chat/sessions/'+encodeURIComponent(x.key)+'/messages',{content:x.payload,steer:false})))
+        const results=await Promise.allSettled(items.map(x=>call('/chat/sessions/'+encodeURIComponent(x.key)+'/messages',{content:x.payload,steer:false,...x.fields})))
         if(epoch!==turn)return
         const failed=items.filter((_,i)=>results[i].status==='rejected')
         let defaultError=false
-        if(!once&&!failed.length){
+        if(!stay&&!once&&!failed.length){
           try{links=await call('/threads',{root,members:[],default:items[0].key})}
           catch{defaultError=true}
         }
         if(epoch!==turn)return
         sent=true;box.value=failed.length?text:''
         d.close()
-        record((once?'临时委派':nextAgent?'切换 Agent':quick?'切换模型':'切换设备')+' → '+items.map(x=>host(x.r)).join('、'),failed.length?'有未确认的发送':'已提交')
+        record((once?'临时委派':stay?'调整思考强度':nextAgent?'切换 Agent':quick?'切换模型':'切换设备')+' → '+items.map(x=>host(x.r)).join('、'),failed.length?'有未确认的发送':'已提交')
         go('agent',root)
         if(defaultError)toast('本条已发送，默认设备未确认，请刷新核对')
         if(failed.length)toast(failed.map(x=>host(x.r)).join('、')+' 未确认，请先核对记录，不要重复发送')
@@ -2197,11 +2347,7 @@ const dispatch = (() => {
       finally{busy=false;if(epoch===turn&&!submitted){lock(false);draw();controls();read(epoch)}}
     }
     if(nextAgent)selectTool(nextAgent)
-    else if(quick){
-      selectTool(selected)
-      const item=picked.get(machine(selected))
-      item.m=model;item.l=effort
-    }
+    else if(quick)selectTool(selected)
     draw();d.showModal()
     if(quick&&!nextAgent)checkVersions()
   }
@@ -2381,7 +2527,8 @@ const dispatch = (() => {
       await Promise.all([inventory(),loadLinks()])
       if(epoch!==turn)return
       const head=temporaryHead(r)
-      if(head?.id!==prior||!live(runtimes.find(x=>x.id===r.id&&x.daemon_id===r.daemon_id))){
+      const runtime=runtimes.find(x=>x.id===r.id&&x.daemon_id===r.daemon_id)
+      if(head?.id!==prior||!live(runtime)){
         historyList()
         throw Error('设备或临时会话已变化，请重新选择')
       }
@@ -2389,14 +2536,14 @@ const dispatch = (() => {
         if(!threadReady)throw Error('会话关系尚未同步')
         await idleThread(head.id)
         const leaf=chat(primary(head.id)),a=bound(leaf)
-        if(a.runtime_id===r.id&&sameConfig(a,m,l))return leaf
+        if(sameModel(a,r,m))return {session:leaf,fields:effortFields(leaf.id,runtime,m,l)}
       }
       if(epoch!==turn)return
       const agent=await ensurePreset(...config)
       if(epoch!==turn)return
       const fresh=await call('/chat/sessions',{agent_id:agent.id,title:content.slice(0,48)})
       sessions.unshift(fresh)
-      return fresh
+      return {session:fresh}
     })
   }
   function historyList(){
@@ -2410,7 +2557,7 @@ const dispatch = (() => {
     const slots=temporarySlots()
     const isArchived=s=>{
       const r=temporaryDevice(s)
-      return !!pref(s).hidden||!!r&&slots.get(r.daemon_id)!==s
+      return !!archivedProject(s.project_id)||!!pref(s).hidden||!!r&&slots.get(r.daemon_id)!==s
     }
     const rows=visibleSessions().filter(s=>isArchived(s)===archived&&(!query||[caption(s),projectName(s),labelFor(primary(s.id))].join(' ').toLowerCase().includes(query))).sort((a,b)=>Number(!!pref(b).pinned)-Number(!!pref(a).pinned)||recent.get(rootOf(b.id))-recent.get(rootOf(a.id)))
     function group(pid){
@@ -2936,7 +3083,7 @@ const dispatch = (() => {
       (!current?'<button type="button" id="modelOptions" aria-label="模型与思考强度" aria-expanded="'+($('#choices').dataset?.expanded==='true')+'">'+icon('cpu')+'<span class="truncate">'+esc(loadingCatalog()?discovery:model||'模型设置'+count)+'</span>'+icon('chevron-down')+'</button>':'')+
       (current?modelAction('switchModel','模型',model||'默认模型','cpu'):picker('model','模型',modelChoices,'cpu'))+
       (current&&effort?modelAction('switchEffort','思考强度',levelNames[effort]||effort,'sparkles'):!current&&options.length?picker('effort','思考强度',option('','默认强度',!effort)+(!options.some(l=>l.value===effort)&&effort?option(effort,levelNames[effort]||effort,true):'')+options.map(l=>option(l.value,levelNames[l.value]||l.label,l.value===effort)).join(''),'sparkles'):'')+
-      picker('project','关联项目',option('','临时工作区',!projectID)+projects.map(p=>option(p.id,p.title,p.id===projectID)).join('')+(projectID&&!projectByID(projectID)?option(projectID,'项目不可用',true,true):'')+(!current?option('new','＋ 新建项目',false):''),'database')+
+      picker('project','关联项目',option('','临时工作区',!projectID)+projects.map(p=>option(p.id,p.title,p.id===projectID)).join('')+(projectID&&!projectByID(projectID)?option(projectID,archivedProject(projectID)?archivedProject(projectID).title+' · 已归档':'项目不可用',true,true):'')+(!current?option('new','＋ 新建项目',false):''),'database')+
       (current?'<button type="button" id="changeTarget" title="换设备、工具或模型继续本次对话">切换 / 交接</button><button type="button" id="delegate" title="临时指定一台或多台设备">@ 仅本条</button>':'<button type="button" aria-label="刷新模型" title="刷新模型" id="reloadModels">'+icon('refresh-cw')+'</button>')
     if(current&&!projectID&&temporaryDevice(chat(rootOf(current)))&&temporaryHead(selected)?.id===rootOf(current)){
       const clear=document.createElement('button')
@@ -3048,9 +3195,9 @@ const dispatch = (() => {
       runtime.title=stop?'本轮结束后可以切换':runtime.options?.length<2?'本机暂无其他在线 Agent':'切换本机 Agent'
     }
     const past=current&&!projectID&&temporaryDevice(chat(rootOf(current)))&&temporaryHead(selected)?.id!==rootOf(current)
-    if(past&&$('#runtime'))$('#runtime').disabled=true
+    if((past||archivedProject(projectID))&&$('#runtime'))$('#runtime').disabled=true
     for(const el of [$('#changeTarget'),$('#delegate'),$('#switchModel'),$('#switchEffort')])if(el){
-      el.disabled=!!past||busy||stop||readingSession||!!readError||!threadReady
+      el.disabled=!!past||!!archivedProject(projectID)||busy||stop||readingSession||!!readError||!threadReady
       el.title=el.disabled?(stop?'本轮结束后可以切换':'等待会话同步'):
         el.classList.contains('modelAction')?'切换模型与思考强度':el.id==='delegate'?'临时指定一台或多台设备':'换设备、工具或模型继续本次对话'
     }
@@ -3079,7 +3226,7 @@ const dispatch = (() => {
       const prior=r&&temporaryHead(r)
       if(prior){
         const a=bound(chat(primary(prior.id)))
-        const reuse=a.runtime_id===r.id&&sameConfig(a,model,effort)
+        const reuse=sameModel(a,r,model)
         $('#feedback').textContent+=(reuse?' · 续用设备临时对话':' · 配置已变，将开启空白上下文并归档旧对话')
       }
     }
@@ -3163,6 +3310,8 @@ const dispatch = (() => {
       const task=tasks[0]||{}
       if(epoch!==turn)return
       if(busy){pollTimer=setTimeout(()=>read(epoch),1500);return}
+      const latest=sessionLevel(current)
+      if(effort!==latest){effort=latest;controls()}
       const pane=$('#messages')
       const bottom=pane.scrollHeight-pane.clientHeight-pane.scrollTop<75
       const hash=JSON.stringify(rows)
@@ -3172,14 +3321,14 @@ const dispatch = (() => {
         const prior=new Map(Array.from(pane.querySelectorAll?.('[data-photo]')||[])
           .filter(btn=>btn.disabled||btn.querySelector('img')).map(btn=>[btn.dataset.photo,btn]))
         pane.innerHTML=rows.map((m,i)=>'<article class="'+(m.role==='user'?'mine':'reply')+'">'+
-          (m.role==='user'?'':'<div class="by"><img alt="" src="/logo.svg">'+esc(labelFor(m.source))+'</div>')+
+          (m.role==='user'?'':'<div class="by"><img alt="" src="/logo.svg">'+esc(labelFor(m.source,m.level))+'</div>')+
           '<div class="bubble">'+(m.role!=='user'&&window.fleetRich?window.fleetRich.render:esc)(m.content|| (m.failure_reason?'任务未完成':'（无文本回复）'))+'</div>'+
           historyFiles(m.attachments,m.source)+
           (m.locationInfo?'<details class="referenceList"><summary>本轮设备与服务位置</summary><pre>'+esc(m.locationInfo)+'</pre></details>':'')+
           (m.knowledge?'<details class="referenceList"><summary>本条引用的项目知识</summary><pre>'+esc(m.knowledge)+'</pre></details>':'')+
           (m.references?'<details class="referenceList"><summary>随本条发送的项目资料</summary><pre>'+esc(m.references)+'</pre></details>':'')+
           (m.failure_reason?'<small class="warning">执行失败 · '+esc(m.failure_reason).slice(0,300)+'</small>':'')+
-          '<div class="meta">'+(m.role==='user'?'发往 '+esc(labelFor(m.source))+' · ':'')+esc(date(m.created_at))+(decisionContext(m)?'<button data-decision="'+i+'">整理决策</button>':'')+'<button aria-label="复制消息" data-copy="'+i+'">'+icon('copy')+'</button></div></article>').join('')||'<div class="chatEmpty"><img src="/logo.svg" alt=""><b>'+esc(projectName({project_id:projectID}))+'</b><small>'+esc([selected&&host(selected),selected&&tool(selected),model||'默认模型'].filter(Boolean).join(' · '))+'</small><p>发送第一条消息，在当前执行环境开始协作</p></div>'
+          '<div class="meta">'+(m.role==='user'?'发往 '+esc(labelFor(m.source,m.level))+' · ':'')+esc(date(m.created_at))+(decisionContext(m)?'<button data-decision="'+i+'">整理决策</button>':'')+'<button aria-label="复制消息" data-copy="'+i+'">'+icon('copy')+'</button></div></article>').join('')||'<div class="chatEmpty"><img src="/logo.svg" alt=""><b>'+esc(projectName({project_id:projectID}))+'</b><small>'+esc([selected&&host(selected),selected&&tool(selected),model||'默认模型'].filter(Boolean).join(' · '))+'</small><p>发送第一条消息，在当前执行环境开始协作</p></div>'
         loadImages(pane,prior)
         window.fleetRich?.draw(pane)
         if(bottom||initial)pane.scrollTop=pane.scrollHeight
@@ -3284,7 +3433,7 @@ const dispatch = (() => {
     const kbKey=knowledgeKey(),kbSelection=knowledgeDrafts.get(kbKey),kbProject=projectID
     const epoch=++turn,original=current,sourceDraft=draftKey(),box=$('#prompt')
     const config=[selected,model,effort]
-    let session
+    let session,fields
     clearTimeout(pollTimer);busy=true;box.readOnly=true;controls()
     try{
       if(projectID){
@@ -3314,8 +3463,10 @@ const dispatch = (() => {
         }
       }
       if(!original&&!projectID&&!infraDraft&&selected?.daemon_id){
-        session=await openTemporary(config,content,epoch)
-        if(!session)return
+        const opened=await openTemporary(config,content,epoch)
+        if(!opened||epoch!==turn)return
+        session=opened.session
+        fields=opened.fields
         historyList()
       }else if(!original){
         const agent=await ensurePreset(...config)
@@ -3328,7 +3479,8 @@ const dispatch = (() => {
         const head=await call('/chat/sessions/'+encodeURIComponent(key)+'/pending-task')
         if(!head.can_supplement||head.task_id!==parentTask)throw Error('本轮已变化，补充未发送')
       }
-      const body={content:payload,steer}
+      if(original)fields=effortFields(key,...config)
+      const body={content:payload,steer,...fields}
       if(files.length){
         const chunkBytes=512*1024
         const mb=n=>(n/(1024*1024)).toFixed(1)
@@ -3453,6 +3605,7 @@ const dispatch = (() => {
       return
     }
     if('startproject' in btn.dataset){
+      if(archivedProject(btn.dataset.startproject))return toast('请先在项目空间恢复此项目')
       nextProject=btn.dataset.startproject;nextRuntime=btn.dataset.starton||''
       if(nextRuntime&&!runtimes.some(r=>r.id===nextRuntime)){nextRuntime='';nextProject='';toast('设备状态已更新，请重新选择');return}
       go('agent')

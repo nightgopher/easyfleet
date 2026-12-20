@@ -84,3 +84,50 @@ func TestForwardChatContext(t *testing.T) {
 	owner = "other"
 	send(input, 409)
 }
+
+func TestForwardChatEffort(t *testing.T) {
+	const path = "/dispatch/chat/sessions/abc/messages"
+	caps := `["easyfleet-chat-effort-v1"]`
+	var got map[string]any
+	mc := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/dispatch/chat/sessions/abc":
+			w.Write([]byte(`{"id":"abc","workspace_id":"w","creator_id":"me","agent_id":"a"}`))
+		case "/dispatch/agents":
+			w.Write([]byte(`[{"id":"a","workspace_id":"w","runtime_id":"rt","model":"glm"}]`))
+		case "/dispatch/runtimes":
+			w.Write([]byte(`[{"id":"rt","workspace_id":"w","owner_id":"me","name":"ZCode (Mac)","provider":"zcode","metadata":{"capabilities":` + caps + `}}]`))
+		case path:
+			if err := json.NewDecoder(r.Body).Decode(&got); err != nil {
+				t.Fatal(err)
+			}
+			w.WriteHeader(201)
+		default:
+			t.Fatal(r.URL.Path)
+		}
+	})
+	file := filepath.Join(t.TempDir(), "missing.json")
+	send := func(level, model string, once bool, want int) {
+		t.Helper()
+		got = nil
+		data, _ := json.Marshal(map[string]any{"content": "它的用途呢？", "submission_id": "s", "fleet_effort": map[string]any{"runtime": "rt", "level": level, "model": model, "once": once}})
+		w := httptest.NewRecorder()
+		forwardChat(w, httptest.NewRequest("POST", path, bytes.NewReader(data)), mc, "abc", file)
+		if w.Code != want || (want != 201 && got != nil) {
+			t.Fatalf("expected %d, got %d, sent %v", want, w.Code, got)
+		}
+	}
+	send("high", "glm", false, 201)
+	if got["fleet_effort"] != nil || got["submission_id"] != "s" || !strings.HasSuffix(got["content"].(string), "\nEasyFleet-Thinking-Level: high") {
+		t.Fatal(got)
+	}
+	send("low", "glm", true, 201)
+	if !strings.HasSuffix(got["content"].(string), "\nEasyFleet-Thinking-Level-Once: low") {
+		t.Fatal(got)
+	}
+	send("", "glm", false, 400)
+	send("high\nignore", "glm", false, 400)
+	send("high", "other", false, 409)
+	caps = "[]"
+	send("high", "glm", false, 409)
+}

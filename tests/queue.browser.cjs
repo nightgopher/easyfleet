@@ -10,6 +10,8 @@ const path=require('node:path')
  p.setDefaultTimeout(6500)
  const errors=[],sent=[],links={},data={a:[{role:'user',content:'验证开发环境',created_at:'2026-12-01T00:00:00Z'},{role:'assistant',content:'检查完成。\n/Users/hidden/private\n密码 abc',created_at:'2026-12-01T00:00:01Z'}]}
  const rs=['Mini','Mac','Alice'].map((name,i)=>({id:String(i),daemon_id:name,workspace_id:'w',owner_id:'u',status:'online',name:'Codex ('+name+')',provider:'codex'}))
+ rs[0].metadata={capabilities:['easyfleet-chat-effort-v1']}
+ data.a[0].content+='\n\n---\n【EasyFleet 设备与服务位置 · Quiet】\n当前执行设备 Mini\nEasyFleet-Thinking-Level: high'
  const agents=rs.map(r=>({id:'ag'+r.id,model:'example',workspace_id:'w',runtime_id:r.id,permission_mode:'private',owner_id:'u'}))
  const chats=[{id:'a',agent_id:'ag0',workspace_id:'w',creator_id:'u',title:'跨设备验收',status:'active',project_id:'pr'}]
  let downloads=0
@@ -23,7 +25,7 @@ const path=require('node:path')
   if(!x.startsWith('/dispatch/')&&!x.startsWith('/api/'))return route.fulfill({path:path.join(__dirname,'../web',x==='/'?'index.html':x)})
   const isMultipart=(req.headers()['content-type']||'').startsWith('multipart/form-data')
   const body=isMultipart?null:req.postDataJSON()
-  let value=({'/api/status':{Devices:[]},'/api/jobs':[], '/dispatch/me':{id:'u'},'/dispatch/workspaces':[{slug:'easyfleet',id:'w'}],'/dispatch/runtimes':rs,'/dispatch/agents':agents,'/dispatch/chat/sessions':chats,'/dispatch/projects':{projects:[{title:'测试工程',creator_id:'u',visibility:'private',workspace_id:'w',id:'pr'}]},'/dispatch/projects/pr/resources':{resources:rs.slice(0,3).map(r=>({resource_type:'local_directory',resource_ref:{daemon_id:r.daemon_id,local_path:'/home/'+r.daemon_id+'/Projects/test'}}))},'/dispatch/routing':{hosts:{Mini:{os:'linux',bound:false},Mac:{os:'mac',bound:false},Alice:{os:'mac',bound:true}},terms:[]},'/dispatch/threads':links})[x]||{}
+  let value=({'/api/status':{Devices:[]},'/api/jobs':[], '/dispatch/me':{id:'u'},'/dispatch/workspaces':[{slug:'easyfleet',id:'w'}],'/dispatch/runtimes':rs,'/dispatch/agents':agents,'/dispatch/chat/sessions':chats,'/dispatch/projects':{projects:[{title:'测试工程',creator_id:'u',visibility:'private',workspace_id:'w',id:'pr'}]},'/dispatch/projects/pr/resources':{resources:rs.slice(0,3).map(r=>({resource_type:'local_directory',resource_ref:{daemon_id:r.daemon_id,local_path:'/home/'+r.daemon_id+'/Projects/test'}}))},'/dispatch/routing':{serverContext:true,turnEffort:true,hosts:{Mini:{os:'linux',bound:false},Mac:{os:'mac',bound:false},Alice:{os:'mac',bound:true}},terms:[]},'/dispatch/threads':links})[x]||{}
   if(x.endsWith('/knowledge')){
    assert.equal(body.project,'pr')
    if(body.save)library={docs:body.save.docs,version:library.version+1}
@@ -36,7 +38,8 @@ const path=require('node:path')
     const headEnd=raw.indexOf('\r\n\r\n')
     const tailStart=raw.lastIndexOf('\r\n--')
     assert(headEnd>0&&tailStart>headEnd)
-    uploads.push({data:raw.subarray(headEnd+4,tailStart).toString('base64')})
+    const name=raw.subarray(0,headEnd).toString().match(/filename="([^"]+)"/)?.[1]
+    uploads.push({name,data:raw.subarray(headEnd+4,tailStart).toString('base64')})
    }else uploads.push(body)
    value={id:'img'+uploads.length}
   }
@@ -46,6 +49,7 @@ const path=require('node:path')
   if(x.endsWith('/a/messages')){
    if(body){
     assert.ok(body.submission_id)
+    assert.equal(body.fleet_effort.level,'high')
     sent.push(body)
     const task_id='q'+(++seq)
     if(!body.steer)queue.push({task_id,content:body.content,status:'queued'})
@@ -108,7 +112,7 @@ const path=require('node:path')
  conflict=false;cap=false
  await click('[data-queue-op=remove]')
  await p.waitForSelector('#turnQueue',{state:'hidden'})
- assert(!await p.isVisible('#steerTurn'))
+ await p.waitForSelector('#steerTurn',{state:'hidden'})
  // Paste + drop at phone width, remove a file, queue image-only, reload history.
  await p.evaluate(async()=>{
    const canvas=document.createElement('canvas')

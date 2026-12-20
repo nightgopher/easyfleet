@@ -13,6 +13,7 @@ import (
 )
 
 var chatPost = regexp.MustCompile(`^/chat/sessions/[a-zA-Z0-9-]+/messages$`)
+var thinkingToken = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$`)
 
 const locationMark = "\n\n---\n【EasyFleet 设备与服务位置 · Quiet】\n"
 
@@ -23,6 +24,10 @@ type executionTarget struct {
 	Workspace string `json:"workspace_id"`
 	Owner     string `json:"owner_id"`
 	Daemon    string `json:"daemon_id"`
+	Metadata  struct {
+		Capabilities []string `json:"capabilities"`
+	}
+	Model string `json:"-"`
 }
 
 // Resolve from the authenticated session, never from a browser-supplied host.
@@ -37,17 +42,17 @@ func chatTarget(mc http.Handler, r *http.Request, id string) (executionTarget, s
 	}
 	q := "workspace_id=" + url.QueryEscape(session.Workspace)
 	var agents []struct {
-		ID        string
+		ID, Model string
 		Workspace string `json:"workspace_id"`
 		Runtime   string `json:"runtime_id"`
 	}
 	if code := lookup(mc, r, "agents", q, &agents); code != 200 {
 		return empty, "", code
 	}
-	runtime := ""
+	runtime, model := "", ""
 	for _, a := range agents {
 		if a.ID == session.Agent && a.Workspace == session.Workspace {
-			runtime = a.Runtime
+			runtime, model = a.Runtime, a.Model
 			break
 		}
 	}
@@ -73,6 +78,7 @@ func chatTarget(mc http.Handler, r *http.Request, id string) (executionTarget, s
 					}
 				}
 			}
+			t.Model = model
 			return t, project, 200
 		}
 	}
@@ -158,6 +164,36 @@ func forwardChat(w http.ResponseWriter, r *http.Request, mc http.Handler, id, fi
 	}
 	hosts := routeHosts()
 	text += locationMark + locationText(target, project, readInfrastructure(file, hosts), hosts)
+	if raw, ok := body["fleet_effort"]; ok {
+		var choice struct {
+			Runtime, Model string
+			Level          *string
+			Once           bool
+		}
+		if json.Unmarshal(raw, &choice) != nil || choice.Level == nil ||
+			(*choice.Level != "" && !thinkingToken.MatchString(*choice.Level)) ||
+			(*choice.Level == "" && target.Provider == "zcode") {
+			w.WriteHeader(400)
+			return
+		}
+		if choice.Runtime != target.ID || choice.Model != target.Model ||
+			!slices.Contains(target.Metadata.Capabilities, "easyfleet-chat-effort-v1") {
+			w.WriteHeader(409)
+			return
+		}
+		// Keep the selection with the submitted message across queueing and retries.
+		// A dash explicitly resets a non-empty preset to the provider default.
+		level := *choice.Level
+		if level == "" {
+			level = "-"
+		}
+		suffix := ""
+		if choice.Once {
+			suffix = "-Once"
+		}
+		text += "\nEasyFleet-Thinking-Level" + suffix + ": " + level
+		delete(body, "fleet_effort")
+	}
 	if utf8.RuneCountInString(text) > 16000 {
 		w.WriteHeader(413)
 		return

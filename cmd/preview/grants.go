@@ -122,14 +122,11 @@ func (pool directoryPool) grants(w http.ResponseWriter, r *http.Request, mc http
 		w.WriteHeader(400)
 		return
 	}
-	csrf, err := r.Cookie("multica_csrf_session")
-	if err != nil || csrf.Value == "" {
-		csrf, err = r.Cookie("multica_csrf")
-	}
-	if err != nil || csrf.Value == "" || csrf.Value != r.Header.Get("X-CSRF-Token") {
+	if !validProjectCSRF(r) {
 		w.WriteHeader(403)
 		return
 	}
+	defer lockProject(in.Project)()
 	owner, status := privateOwner(mc, r, in.Project)
 	if status != 200 {
 		w.WriteHeader(status)
@@ -218,4 +215,12 @@ func (pool directoryPool) grants(w http.ResponseWriter, r *http.Request, mc http
 	}
 	wg.Wait()
 	jsonReply(w, view)
+}
+
+func validProjectCSRF(r *http.Request) bool {
+	csrf, err := r.Cookie("multica_csrf_session")
+	if err != nil || csrf.Value == "" {
+		csrf, err = r.Cookie("multica_csrf")
+	}
+	return err == nil && csrf.Value != "" && csrf.Value == r.Header.Get("X-CSRF-Token")
 }

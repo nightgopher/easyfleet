@@ -17,6 +17,12 @@ func TestPreviewRoutes(t *testing.T) {
 		want         int
 	}{
 		{"GET", "/dispatch/projects", true, 201}, {"GET", "/dispatch/projects/a-1/resources", true, 201}, {"POST", "/dispatch/projects", true, 201},
+		{"POST", "/dispatch/project-action", true, 403}, // missing CSRF token
+		{"PUT", "/dispatch/projects/a-1", true, 403},
+		{"DELETE", "/dispatch/projects/a-1", true, 403},
+		{"DELETE", "/dispatch/projects/a-1/resources/r", true, 403},
+		{"POST", "/dispatch/projects/a-1/archive", true, 404},
+		{"POST", "/dispatch/projects/a-1/restore", true, 404},
 		{"GET", "/api/jobs", true, 202}, {"POST", "/api/jobs", true, 404}, {"POST", "/api/approve", true, 404}, {"GET", "/", true, 200}, {"GET", "/api/status", true, 202}, {"GET", "/dispatch/runtimes", true, 201},
 		{"GET", "/dispatch/chat/sessions/a-1/pending-task", true, 201},
 		{"POST", "/dispatch/chat/sessions/a-1/messages", true, 201},

@@ -88,7 +88,7 @@ func routing(w http.ResponseWriter, r *http.Request, mc http.Handler) {
 	w.Header().Set("Content-Type", "application/json")
 	if r.Method == "GET" {
 		hosts := routeHosts()
-		json.NewEncoder(w).Encode(map[string]any{"serverContext": r.Host == "fleet-integration", "hosts": hosts, "terms": vocabulary, "infrastructure": readInfrastructure("infrastructure.json", hosts)})
+		json.NewEncoder(w).Encode(map[string]any{"serverContext": r.Host == "fleet-integration", "turnEffort": r.Host == "fleet-integration", "hosts": hosts, "terms": vocabulary, "infrastructure": readInfrastructure("infrastructure.json", hosts)})
 		return
 	}
 	var in struct {

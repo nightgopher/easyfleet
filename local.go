@@ -18,30 +18,31 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/nightgopher/easyfleet/internal/project"
 	"github.com/nightgopher/easyfleet/internal/telemetry"
 	"github.com/nightgopher/easyfleet/web"
 )
 
 type localState struct {
-	mu          sync.Mutex
-	demo        bool
-	hostName    string
-	deviceID    string
-	osName      string
-	arch        string
-	cores       int
-	cwd         string
-	detected    []string
-	samples     []telemetry.Sample
-	prevCPU     [2]uint64
-	hasPrevCPU  bool
-	runtimes    []map[string]any
-	agents      []map[string]any
-	projects    []map[string]any
-	sessions    []map[string]any
-	messages    map[string][]map[string]any
-	nextSeq     int
-	startedAt   time.Time
+	mu         sync.Mutex
+	demo       bool
+	hostName   string
+	deviceID   string
+	osName     string
+	arch       string
+	cores      int
+	cwd        string
+	detected   []string
+	samples    []telemetry.Sample
+	prevCPU    [2]uint64
+	hasPrevCPU bool
+	runtimes   []map[string]any
+	agents     []map[string]any
+	projects   []map[string]any
+	sessions   []map[string]any
+	messages   map[string][]map[string]any
+	nextSeq    int
+	startedAt  time.Time
 }
 
 func newLocalState(demo bool) *localState {
@@ -131,8 +132,9 @@ func newLocalState(demo bool) *localState {
 			"id":           "proj-local-1",
 			"workspace_id": "ws-local",
 			"owner_id":     "local-user",
-			"name":         "本地工作区",
-			"description":  "EasyFleet 本地体验项目（数据仅保留在内存中）",
+			"title":        "本地工作区",
+			"creator_id":   "local-user", "visibility": "private",
+			"description": "EasyFleet 本地体验项目（数据仅保留在内存中）",
 		},
 	}
 
@@ -523,30 +525,56 @@ func (s *localState) handleDispatch(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "GET" && sub == "/projects":
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		respond(w, s.projects)
+		rows := make([]map[string]any, 0, len(s.projects))
+		for _, p := range s.projects {
+			if p["archived_at"] == nil || r.URL.Query().Get("include_archived") == "true" {
+				rows = append(rows, p)
+			}
+		}
+		respond(w, map[string]any{"projects": rows})
 	case r.Method == "POST" && sub == "/projects":
-		var in map[string]any
-		if json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&in) != nil {
-			http.Error(w, "bad request", 400)
+		var in struct{ Title string }
+		if json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&in) != nil || strings.TrimSpace(in.Title) == "" {
+			w.WriteHeader(400)
 			return
 		}
 		s.mu.Lock()
-		in["id"] = s.nextID("proj")
-		in["workspace_id"] = "ws-local"
-		in["owner_id"] = "local-user"
-		s.projects = append(s.projects, in)
-		s.mu.Unlock()
+		defer s.mu.Unlock()
+		p := map[string]any{"id": s.nextID("proj"), "workspace_id": "ws-local", "owner_id": "local-user", "creator_id": "local-user", "visibility": "private", "title": strings.TrimSpace(in.Title)}
+		s.projects = append(s.projects, p)
 		w.WriteHeader(201)
-		respond(w, in)
+		respond(w, p)
+	case r.Method == "POST" && sub == "/project-action":
+		a, err := project.ReadAction(http.MaxBytesReader(w, r.Body, 8192))
+		if err != nil || a.Action == "detach" {
+			w.WriteHeader(400)
+			return
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		for _, p := range s.projects {
+			if p["id"] != a.Project {
+				continue
+			}
+			if p["title"] != a.Expected || (p["archived_at"] != nil) != (a.Action == "restore") {
+				w.WriteHeader(409)
+				return
+			}
+			switch a.Action {
+			case "archive":
+				p["archived_at"] = time.Now().UTC().Format(time.RFC3339)
+			case "restore":
+				delete(p, "archived_at")
+			case "rename":
+				p["title"] = a.Title
+			}
+			respond(w, p)
+			return
+		}
+		w.WriteHeader(404)
 	case r.Method == "GET" && strings.HasPrefix(sub, "/projects/") && strings.HasSuffix(sub, "/resources"):
-		respond(w, []map[string]any{
-			{
-				"id":        "res-local-1",
-				"type":      "local_directory",
-				"daemon_id": "daemon-local",
-				"path":      s.cwd,
-			},
-		})
+		// Local mode simulates chat and never binds a real execution directory.
+		respond(w, map[string]any{"resources": []any{}})
 	case r.Method == "GET" && sub == "/chat/sessions":
 		s.mu.Lock()
 		defer s.mu.Unlock()
@@ -576,7 +604,7 @@ func (s *localState) handleDispatch(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(201)
 		respond(w, sess)
 	case r.Method == "GET" && sub == "/chat/pending-tasks":
-		respond(w, []any{})
+		respond(w, map[string]any{"tasks": []any{}})
 	case r.Method == "GET" && sub == "/threads":
 		respond(w, map[string]any{})
 	case r.Method == "POST" && sub == "/threads":

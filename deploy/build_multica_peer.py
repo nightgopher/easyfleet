@@ -109,21 +109,31 @@ func TestFleetChatLock(t *testing.T) {
         if body.count(token) != 1:
             raise SystemExit('Unexpected upstream code in '+name)
         overlay(name,body.replace(token,token+'\n'+code))
+    # Advertise on both transports, preserving the optional private route.
+    client = replacements.get(str(source/'client.go'), source/'client.go')
+    body = Path(client).read_text()
+    caps = 'func daemonCommonCapabilities() []string {\n\treturn []string{'
+    if body.count(caps)!=1: raise SystemExit('Unexpected daemon capabilities')
+    overlay('client.go', body.replace(caps, caps+'\n "easyfleet-chat-effort-v1",'))
     # Deliver original images directly to supported runtimes, including on resume.
     def patch(name, edits, package=source):
         body = (package/name).read_text()
         for before, after in edits:
-            if body.count(before)!=1: raise SystemExit('Unexpected image input code in '+name)
+            if body.count(before)!=1: raise SystemExit('Unexpected overlay target in '+name)
             body = body.replace(before, after)
         overlay(name, body)
         if package!=source:
             replacements[str(package/name)] = replacements.pop(str(source/name))
     templates=Path(__file__).parent/'multica'
-    for name in ('images.go','images_test.go'):
+    for name in ('images.go','images_test.go','thinking.go','thinking_test.go','recovery.go','recovery_test.go'):
         overlay('fleet_'+name,(templates/(name+'.tmpl')).read_text())
     start='prompt, skillInvocation := buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)'
     opts='execOpts := agent.ExecOptions{'
+    selection='selection := resolveTaskModelSelection(ctx, provider,'
+    fresh='freshPrompt, freshSkills := buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)'
     patch('daemon.go',[
+        (fresh,fresh+'\n freshPrompt += fleetRecovery(ctx,task,agentEnv)'),
+        (selection,'thinkingLevel = fleetThinkingLevel(task, provider, thinkingLevel)\n'+selection),
         (start,'''imageProvider:=provider
         if usesCustomProfileCommand && (provider=="pi" || provider=="claude") {
             switch filepath.Base(entry.Path) {
@@ -134,7 +144,7 @@ func TestFleetChatLock(t *testing.T) {
         fleetImages, imageErr := d.client.fleetImages(ctx, &task, imageProvider, taskTempDir)
         if imageErr!=nil {return TaskResult{},imageErr}
         '''+start),
-        (opts,opts+'\nFleetImages: fleetImages,'),
+        (opts,'prompt += fleetRecovery(ctx,task,agentEnv)\n'+opts+'\nFleetImages: fleetImages,'),
     ])
     agent=server/'pkg/agent'
     field='type ExecOptions struct {'
@@ -146,7 +156,7 @@ func TestFleetChatLock(t *testing.T) {
             fleetInput = append(fleetInput,map[string]any{"type":"localImage","path":path})
         }
         '''+marker)],agent)
-    for name in ('agent_images.go','agent_images_test.go'):
+    for name in ('agent_images.go','agent_images_test.go','agent_effort_test.go'):
         overlay(name,(templates/(name+'.tmpl')).read_text())
         replacements[str(agent/name)] = replacements.pop(str(source/name))
     patch('claude.go',[('writeClaudeInput(proc.inputWriter, turn.commandUUID, blocks...)',
@@ -163,7 +173,8 @@ func TestFleetChatLock(t *testing.T) {
     def run(*args):
         subprocess.run(args,cwd=server,check=True)
     run('go','test','-overlay',manifest,'-run','TestFleet|Test.*LocalDirectoryLock|Test.*APITransport','./internal/daemon','./internal/cli','./pkg/agent')
-    flags = '-s -w -X main.version=0.15.1 -X main.commit='+revision[:9]+'-fleet -X main.buildCommit='+revision
+    # The idle reload watcher compares main.version, not the commit or file hash.
+    flags = '-s -w -X main.version=0.15.1+fleet.effort.1 -X main.commit='+revision[:9]+'-fleet -X main.buildCommit='+revision
     import os
     env=dict(os.environ)
     if env.get('FLEET_TARGET_LINUX')=='1':env.update(GOOS='linux',GOARCH='amd64',CGO_ENABLED='0')

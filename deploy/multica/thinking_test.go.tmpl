@@ -1,0 +1,39 @@
+package daemon
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestFleetThinkingLevel(t *testing.T) {
+	if !strings.Contains(daemonHTTPClientCapabilities(), "easyfleet-chat-effort-v1") ||
+		!strings.Contains(daemonClientCapabilities(), "easyfleet-chat-effort-v1") {
+		t.Fatal("missing registration capability")
+	}
+	const block = "\n\n---\n【EasyFleet 设备与服务位置 · Quiet】\n当前执行设备 Mac\n"
+	const high = "EasyFleet-Thinking-Level: high"
+	base := Task{WorkspaceSlug: "easyfleet", ChatSessionID: "chat", PriorSessionID: "saved", ChatMessage: "继续" + block + high}
+	for _, provider := range []string{"zcode", "codex", "claude", "pi"} {
+		if got := fleetThinkingLevel(base, provider, "low"); got != "high" {
+			t.Fatalf("%s got %q", provider, got)
+		}
+	}
+	for _, mutate := range []func(*Task){
+		func(t *Task) { t.WorkspaceSlug = "other" },
+		func(t *Task) { t.ChatSessionID = "" },
+		func(t *Task) { t.ChatChannelType = "slack" },
+		func(t *Task) { t.ChatMessage = high },
+		func(t *Task) { t.ChatMessage += block + "其他内容" },
+		func(t *Task) { t.ChatMessage += " --flag" },
+	} {
+		task := base
+		mutate(&task)
+		if got := fleetThinkingLevel(task, "zcode", "low"); got != "low" {
+			t.Fatal(got)
+		}
+	}
+	base.ChatMessage = "继续" + block + "EasyFleet-Thinking-Level: -"
+	if fleetThinkingLevel(base, "codex", "high") != "" || fleetThinkingLevel(base, "zcode", "high") != "high" {
+		t.Fatal("unexpected default")
+	}
+}

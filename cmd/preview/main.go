@@ -39,7 +39,7 @@ func proxy(raw string, fleet bool) http.Handler {
 	return &httputil.ReverseProxy{Rewrite: func(p *httputil.ProxyRequest) {
 		p.SetURL(u)
 		p.Out.Header = make(http.Header)
-		if p.In.Method == "POST" {
+		if p.In.Method == "POST" || p.In.Method == "PUT" {
 			if p.In.URL.Path == "/dispatch/upload-file" {
 				p.Out.Header.Set("Content-Type", p.In.Header.Get("Content-Type"))
 			} else {
@@ -98,6 +98,9 @@ func handler(mc, fleet, static http.Handler) http.Handler {
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 128<<10)
 		switch {
+		case path == "/dispatch/project-action" && post:
+			projectAction(w, r, mc, localGrant)
+			return
 		case path == "/dispatch/threads":
 			threads(w, r, mc)
 			return

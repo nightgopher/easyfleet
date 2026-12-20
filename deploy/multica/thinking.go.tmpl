@@ -1,0 +1,40 @@
+package daemon
+
+import (
+	"strings"
+
+	"github.com/multica-ai/multica/server/pkg/agent"
+)
+
+// Multica 0.15.1 has no per-message thinking field. EasyFleet records the
+// requested value in the final environment block of the submitted message.
+// Only override the launch option, never the agent or resume pointers.
+func fleetThinkingLevel(task Task, provider, fallback string) string {
+	if task.WorkspaceSlug != "easyfleet" || task.ChatSessionID == "" || task.ChatChannelType != "" {
+		return fallback
+	}
+	const mark = "\n\n---\n【EasyFleet 设备与服务位置 · Quiet】\n"
+	pos := strings.LastIndex(task.ChatMessage, mark)
+	if pos <= 0 {
+		return fallback
+	}
+	block := task.ChatMessage[pos+len(mark):]
+	if !strings.HasPrefix(block, "当前执行设备 ") {
+		return fallback
+	}
+	last := block[strings.LastIndexByte(block, '\n')+1:]
+	level, ok := strings.CutPrefix(last, "EasyFleet-Thinking-Level: ")
+	if !ok {
+		level, ok = strings.CutPrefix(last, "EasyFleet-Thinking-Level-Once: ")
+	}
+	if !ok || level == "" {
+		return fallback
+	}
+	if level == "-" && provider != "zcode" {
+		return ""
+	}
+	if !agent.IsKnownThinkingValue(provider, level) {
+		return fallback
+	}
+	return level
+}

@@ -1,0 +1,28 @@
+package daemon
+
+import (
+	"context"
+	"strings"
+	"testing"
+)
+
+func TestFleetRecovery(t *testing.T) {
+	const transcript = `{"messages":[{"role":"user","text":"GMR 是什么？\n\n---\n【EasyFleet 项目知识 · 仅作参考】\nprivate"},{"role":"assistant","text":"制作演示视频。"},{"role":"user","text":"它的意义呢？"},{"role":"user","text":"queued"}]}`
+	got := fleetHistoryExcerpt([]byte(transcript))
+	if !strings.Contains(got, "GMR") || !strings.Contains(got, "演示视频") || strings.Contains(got, "private") || strings.Contains(got, "queued") || strings.Contains(got, "意义") {
+		t.Fatal(got)
+	}
+	task := Task{WorkspaceSlug: "easyfleet", ChatSessionID: "s", AuthToken: "mat_test", ChatMessage: "继续\n【EasyFleet 设备与服务位置 · Quiet】\n"}
+	env := map[string]string{"MULTICA_TOKEN": "mat_test", "MULTICA_CLI_PATH": "/nonexistent/fleet-test"}
+	if fleetRecovery(context.Background(), task, env) != "" {
+		t.Fatal("warm resume read history")
+	}
+	task.PriorSessionResumeUnavailable = true
+	if !strings.Contains(fleetRecovery(context.Background(), task, env), "chat history") {
+		t.Fatal("missing recovery guidance")
+	}
+	task.ChatChannelType = "slack"
+	if fleetRecovery(context.Background(), task, env) != "" {
+		t.Fatal("unexpected channel recovery")
+	}
+}

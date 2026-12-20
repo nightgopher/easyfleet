@@ -439,3 +439,23 @@ dialog.linuxAccess{width:min(480px,94vw);overflow:auto;background:var(--surface,
 .linuxAccess pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .linuxAccess .primary{width:100%;justify-content:center}
 .linuxAccess code{overflow-wrap:anywhere;font-size:12px}
+
+/* Project management stays visible even when a card has a long conversation list. */
+#view .projectHeader,.projectActions,.boundDir{display:flex;align-items:center;flex-wrap:wrap;gap:4px}
+#view .projectHeader{gap:8px}
+#projectList .box{min-width:0;align-self:start}
+.projectActions{margin:6px -6px}
+#projectList .projectActions button,#projectList summary,.boundDir button{font-size:13px;color:var(--accent);padding:8px 6px}
+#projectList summary{cursor:pointer}
+#projectList .projectActions [data-project-action=archive],.boundDir button{color:var(--sub);margin-left:auto}
+#projectList .projectChat svg{flex:none}
+.boundDir{padding:6px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.boundDir [data-copy-info]{min-width:0;flex:1 1 210px}
+.projectChange .roleActions{margin-top:20px;justify-content:flex-end}
+.projectChange input{font:inherit;width:100%;padding:10px;border:1px solid var(--line);border-radius:9px;color:inherit;background:var(--wash)}
+@media(max-width:720px){
+ #view .projectHeader h1{flex-basis:100%}
+ #projectList .projectActions button,.boundDir button,#projectList summary{min-height:44px}
+ #projectList .projectActions{justify-content:space-between;gap:0}
+ #projectList .projectActions [data-project-action=archive]{margin-left:0}
+}

@@ -1,0 +1,43 @@
+package agent
+
+import (
+	"context"
+	"testing"
+	"time"
+)
+
+func TestFleetZcodeChangeEffortOnResume(t *testing.T) {
+	bin := writeFakeZcodeScript(t, `#!/usr/bin/python3
+import sys,json
+for line in sys.stdin:
+ req=json.loads(line)
+ method=req.get('method')
+ params=req.get('params',{})
+ if method=='session/resume':
+  assert params['sessionId']=='saved'
+  result={'session':{'sessionId':'saved'},'settings':{'model':{'current':{'providerId':'magpie','modelId':'glm','options':{'reasoningLevel':'low'}}}}}
+ elif method=='session/subscribe':
+  result={'eventSeq':0}
+ elif method=='session/send':
+  assert params['sessionId']=='saved'
+  assert params['modelSelection']['options']['reasoningLevel']=='high'
+  result={}
+ else:
+  assert method!='session/create'
+  result={}
+ print(json.dumps({'id':req['id'],'result':result}),flush=True)
+ if method=='session/send':
+  print(json.dumps({'method':'session/event','params':{'type':'turn.completed','seq':1,'sessionId':'saved','payload':{'response':'ok','resultType':'success'}}}),flush=True)
+`)
+	session, err := newZcodeTestBackend(t, bin).Execute(context.Background(), "continue", ExecOptions{
+		Cwd: t.TempDir(), Model: "magpie/glm", ResumeSessionID: "saved", ThinkingLevel: "high",
+		Timeout: 5 * time.Second, HandshakeTimeout: 3 * time.Second,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, result := collectZcodeSession(t, session)
+	if result.Status != "completed" || result.SessionID != "saved" || result.ResumeRejected {
+		t.Fatalf("resume failed: status=%s session=%s error=%s", result.Status, result.SessionID, result.Error)
+	}
+}

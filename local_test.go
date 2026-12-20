@@ -62,3 +62,29 @@ func TestLocalModeEndpoints(t *testing.T) {
 		t.Fatalf("GET /: code=%d", w.Code)
 	}
 }
+
+func TestLocalProjectLifecycle(t *testing.T) {
+	h := localHandler(newLocalState(true))
+	request := func(method, path, body string) string {
+		t.Helper()
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest(method, "http://127.0.0.1:8080/dispatch/"+path, strings.NewReader(body)))
+		if w.Code != 200 {
+			t.Fatalf("%s %d", path, w.Code)
+		}
+		return w.Body.String()
+	}
+	const rename = `{"project":"proj-local-1","action":"rename","expected":"本地工作区","title":"Demo"}`
+	request("POST", "project-action", rename)
+	request("POST", "project-action", `{"project":"proj-local-1","action":"archive","expected":"Demo"}`)
+	if strings.Contains(request("GET", "projects", ""), "Demo") || !strings.Contains(request("GET", "projects?include_archived=true", ""), "archived_at") {
+		t.Fatal("archive not reflected")
+	}
+	if !strings.Contains(request("GET", "chat/sessions", ""), "session-local-welcome") {
+		t.Fatal("lost history")
+	}
+	request("POST", "project-action", `{"project":"proj-local-1","action":"restore","expected":"Demo"}`)
+	if !strings.Contains(request("GET", "projects", ""), `"title":"Demo"`) {
+		t.Fatal("missing restored title")
+	}
+}
