@@ -1,10 +1,32 @@
 # EasyFleet
 
-一个面向个人的多设备工作台。在手机或电脑上打开一个页面，就能看到自己的设备、了解正在运行的任务，并把工作交给合适的机器。
+**Go 驱动的开源多设备 AI 工作台与只读监控看板，一台手机或电脑即可统一指挥 Mac 与 Linux 服务器上的 Agent。**
 
-## 快速安装与 10 秒体验
+官网：[hwj123hwj.asia/easyfleet](https://hwj123hwj.asia/easyfleet/) | 发布页：[GitHub Releases](https://github.com/nightgopher/easyfleet/releases/latest) | 文档索引：[docs](docs/)
 
-无需提前配置 Tailscale、Multica 或 Bield，单二进制即可体验本机实时监控与工作台界面：
+在浏览器或桌面打开同一个页面，即可查看分散在私网里的 Mac、Linux 服务器实时资源状态，在同一段对话里自由切换 Agent（EasyAgent / Claude Code / Codex / Pi / ZCode）与模型，并通过 `/handoff` 跨设备无缝交接任务。单二进制零外部依赖，支持 `--local` 10 秒本机免依赖体验，也支持完整的 Tailscale + Multica 私网部署。
+
+## 能做什么
+
+- **10 秒零依赖本机体验（`--local` / `--demo`）**：无需提前部署 Tailscale、Multica 或 Bield，单二进制自动采集本机实时 CPU / 内存 / 磁盘并启动内置工作台，快速体验核心交互。
+- **同一段对话里跨设备交接（`/handoff`）**：一轮结束后点「交接」或输入 `/handoff`，核对可编辑 Markdown 摘要即可切到另一台机器继续；临时查询别的主机用 `@ 仅本条`，不修改默认设备。
+- **同设备自由切换 Agent 与模型**：在同一台机器上按需切换 EasyAgent、Claude Code、Codex、Pi 等在线工具，或调整模型与思考强度；切回用过的配置组合自动复用原会话。
+- **只读监控与诚实状态标示**：实时展示 macOS / Linux 的 CPU、内存与磁盘余量，明确区分网络在线、采集端可用与数据过期，不拿陈旧采样误导判断。
+- **弱网稳定的大文件上传与快捷输入**：附件采用 512 KiB 分片顺序上传 + 单片重试 + 实时进度与取消，在纯 DERP 中继下也能稳定传完视频；输入框支持 `↑ / ↓` 翻看历史输入，发送中切换会话自动在后台完成提交。
+- **多设备授权目录与隐私边界**：按设备白名单浏览授权项目目录，不读取整个主目录；支持手机扫码审批配对，SSH 访问、部署账号与模型授权各自独立管理。
+- **知识库阅读与会议专家（可选）**：支持从 Quiet.md 私有知识库按需引用资料、阅读检索，以及在常驻主机接入飞书会议转写与纪要整理。
+
+## 安装发行版
+
+### macOS（签名公证 Universal `.dmg`）
+
+从 [GitHub Releases](https://github.com/nightgopher/easyfleet/releases/latest) 或国内加速入口直接下载通用安装包（同时支持 Apple Silicon 与 Intel，已通过 Apple Developer ID 签名与公证）：
+
+- [EasyFleet_0.1.1_universal.dmg](https://dl.hwj123hwj.asia/dl/easyfleet/v0.1.1/EasyFleet_0.1.1_universal.dmg)
+
+拖入 `Applications` 后双击即可在 `http://127.0.0.1:17408` 启动本地体验模式并自动打开浏览器。
+
+### 一键命令行安装（macOS / Linux）
 
 ```bash
 curl -fsSL https://dl.hwj123hwj.asia/dl/easyfleet/install.sh | bash
@@ -12,135 +34,46 @@ easyfleet --local
 # 打开 http://127.0.0.1:8080（如需带示例多机节点，使用 easyfleet --demo）
 ```
 
-Linux 服务端也可从 GitHub Releases 直接下载 `.deb` 安装包（含 `easyfleet`、`easyfleet-workbench` 与 systemd 单元模板）。
+安装脚本自动识别系统与架构，校验 `SHA256SUMS.txt`，免 `sudo` 装入 `~/.local/bin`。
 
-## 当前版本
+### Debian / Ubuntu 服务端安装包（`.deb`）
 
-私网工作台默认打开智能对话。可通过 Multica 选择在线设备、执行工具、模型和项目，也可以查看设备资源、把设备采样加入对话草稿和回看历史。单独启动监控服务只提供监控和历史诊断。完整接入见[部署与回滚](docs/deployment.md)。
+内置 `easyfleet`、`easyfleet-workbench`、`bridge.js` 与 `systemd` 单元模板：
 
-### 接入新设备
+```bash
+curl -fsSL -o easyfleet.deb https://dl.hwj123hwj.asia/dl/easyfleet/v0.1.1/easyfleet_0.1.1_amd64.deb
+sudo dpkg -i easyfleet.deb
+easyfleet --local
+```
 
-打开 **设备中心 → 新设备接入**，根据设备用途选择入口。
+ARM64 机器请下载 `easyfleet_0.1.1_arm64.deb`；完整私网生产部署见 [部署与回滚手册](docs/deployment.md)。
 
-| 用途 | 操作 | 验收 |
-| --- | --- | --- |
-| Linux 服务器 | [选择接入能力](docs/linux-onboarding.md)，复制命令到可信管理机执行 | 设备在线，资源采样持续更新 |
-| Mac 开发机 | [下载 Mac 接入助手](docs/deployment.md#mac-开发机接入助手)，在新 Mac 完成授权 | 检查工作区、工具和模型状态 |
-| 让另一台开发机部署到已有服务器 | 打开服务器详情的 **配置访问**，保留原来源并勾选新设备，复制命令执行 | 从新设备用独立部署账号验证登录和写入 |
+## 从源码开始
 
-SSH 网络访问、部署账号和模型授权分别管理。接入服务器不会自动注册 Multica 执行端。
+需要 Go 1.24+（零第三方 Go 依赖，前端静态资源已内嵌进二进制）：
 
-### 在同一台设备上切换 Agent
-
-本轮结束后，点输入框下方的 Agent 名称（例如 Codex），选择当前设备上的其他在线 Agent，核对模型并点击 **切换并发送**。手机上先打开执行设置。项目和设备保持不变，不会检查或同步 Git。新 Agent 只接收本条消息和适用的项目资料，不会自动附带历史对话。切回用过的 Agent、模型和强度组合时复用原会话。
-
-### 在当前设备切换模型
-
-一轮任务结束后，点击输入框下方的模型名或思考强度，选择新配置并输入下一条消息，点击 **切换并发送**。当前设备和工具保持不变。首次使用新配置时，检查要带入的上下文。切回用过的配置可复用关联会话。
-
-### 在同一段对话里换设备
-
-1. 选择项目和执行工具，手动指定设备，或确认系统推荐的设备。
-2. 一轮任务结束后，点击 **交接** 或输入 `/handoff`，选择下一台设备。检查可编辑的 Markdown 摘要，需要时勾选附带。交接不会复制文件、进程或未提交的改动。
-3. 只想临时查询其他机器时，用 **@ 仅本条** 一次选一台或多台。下一条消息仍发给原来的默认设备。
-
-EasyFleet 合并显示各执行会话的消息。切回原配置时会复用关联的 Multica 会话。受限设备和多机并行委派只发送本条消息。摘要来自对话摘录，发送前仍需检查是否包含敏感信息。
-
-### 构建和运行
-
-使用 Go 1.24+，可直接构建，无需私有模块。
-
-```sh
-go test ./...
+```bash
+git clone https://github.com/nightgopher/easyfleet.git
+cd easyfleet
+go test -race ./... && node --test tests/*.test.cjs
 go build -trimpath -o easyfleet .
+./easyfleet --local
 ```
 
-在仅服务用户可读写的运行目录放置 Bield viewer 令牌文件 `bield.token`（0600），由服务管理器提供以下环境变量，启动二进制。静态资源编译进程序。图标来源见 [Lucide 许可](web/LUCIDE-LICENSE.txt)。
+构建完整私网工作台网关：
 
-| 变量 | 用途 |
+```bash
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o easyfleet-workbench ./cmd/preview
+```
+
+## 文档
+
+| 需要做什么 | 文档 |
 | --- | --- |
-| FLEET_ADDR | 绑定的 Tailnet IPv4 地址和端口，浏览器使用同一地址访问 |
-| FLEET_CLIENTS | 逗号分隔的客户端 Tailnet IPv4 白名单，配合网络访问策略 |
-| FLEET_BIELD | Bield 服务根地址，无末尾斜杠 |
-
-监控服务仅供可信个人设备使用。允许的客户端共享只读的旧诊断归档 runs.json，请勿公开运行目录。新对话和任务统一通过 Multica 创建。点「分析设备指标」将采样放入可编辑草稿，发送后由所选工具处理。
-
-## 为什么做 EasyFleet
-
-出门后想知道家里的构建跑完没有，手边只有手机。打开设备列表，知道主机在线，接下来还得想起任务在哪台机器上启动、日志放在哪里、结果该去哪里拿。
-
-Tailscale 能把分散在不同网络里的设备连起来。EasyFleet 想把这些设备上的状态、任务和结果放在同一个页面，让人从一个问题出发，一直跟到结果。
-
-我们希望少花时间记机器名、切换终端和翻日志。换一台设备，手头的工作也能接着看。
-
-## 一个理想的使用场景
-
-在手机上打开智能对话，问一句「昨晚那个构建怎么样了？」
-
-> **家庭主机** · 构建 #42 于 08:16 失败。最后一条日志显示写入产物时磁盘空间不足。<br>
-> **开发笔记本** · 目前离线，最后一次上报在 07:50。<br>
-> [查看构建日志]　[查看磁盘用量]
-
-这是模拟回答。点击结论就能看到对应设备、采集时间和原始记录。以后如果想换一台机器重试，工作台会先列出目标设备、要执行的动作和预计写入的位置，等用户确认后再派发。
-
-## 只读监控与巡检
-
-监控服务支持 macOS 和 Linux 上报，手机通过浏览器查看。用一个具体问题验收整条链路——**只带手机出门，能否判断哪台机器还有空间跑下一次构建？**
-
-- **设备总览**　展示当前可见的 Tailscale 设备、系统、在线状态和最近上报时间。未安装采集端的设备也能出现在列表里。
-- **设备详情**　查看 CPU、内存和磁盘用量。区分网络在线、采集端可用和数据过期三种情况，缺失值显示为未知。
-- **智能对话**　用自然语言查询同一份状态数据。发送前可查看设备和采样时间。模型不可用时仍能手动查看。
-- **验收示例**　让一台在线主机停止上报。页面应保留最后一次采样并标明过期，回答「哪台机器空间最多」时应说明这台主机缺少最新数据。
-
-查看指标和生成草稿不会执行远程命令。发送后，提示词中的只读要求不构成权限隔离。智能对话可通过 Multica 调用执行设备上的工具，可能修改文件，具体取决于工具权限。
-
-## 架构方向
-
-```mermaid
-flowchart TD
-    UI[手机或电脑浏览器] --> Hub[统一工作台]
-    Hub --> State[设备状态与历史记录]
-    Hub --> Router[设备选择与会话交接]
-    Router --> Multica[Multica 调度服务]
-    Multica --> Agents[各设备上的执行工具]
-    State -->|用户选取采样| Router
-    TS[Tailscale 设备清单] --> State
-    Mac[macOS 采集端] -->|通过私网定期上报| State
-    Linux[Linux 采集端] -->|通过私网定期上报| State
-```
-
-当前以 Go 服务嵌入响应式网页，通过 Bield 的只读 API 获取采样，通过 Multica 调用用户选择的工具。EasyAgent 使用自定义运行时接入，和原生 Pi 分开选择。
-
-## 后续路线
-
-| 阶段 | 用户能做什么 | 完成标准 |
-| --- | --- | --- |
-| 1 · 设备看板 | 从手机查看和询问设备状态 | 能核对数据来源，能识别离线和过期数据 |
-| 2 · 任务中心 | 选择设备，确认后运行预定义任务 | 换个浏览器也能追踪进度、日志和结果，重复提交不会重复执行 |
-| 3 · 跨设备协作 | 让系统按设备能力和负载推荐执行位置，定期巡检 | 推荐有依据，执行有记录，自动化可以暂停 |
-
-## 设计边界
-
-- 默认仅在自己的 Tailscale 网络内访问。工作台仍需验证用户和设备身份，分别授予查看和执行权限。
-- 每台设备明确声明支持的能力。将来引入写操作时，由服务端和设备端校验授权，记录发起人、目标、动作和结果。
-- 仓库只放通用代码、示例配置和文档。真实设备清单、私网地址、凭据和运行日志留在部署环境。
-
-### 单台 Mac 的独立资源采样
-
-当 Mac 只接入专用目录网关、没有 Bield Agent 时，可以复用现有 HTTPS 入口上报汇总指标。仅适用于网关已绑定单台设备、隔离普通网页且固定转发 Host 为 `fleet-directory-peer` 的部署。不要让多个设备共享这个入口。网关绑定变更时须同时更新设备 ID 并清空旧采样文件。
-
-- 在 easyfleet 和 easyfleet-workbench 两个用户服务上设置相同的 `FLEET_SAMPLE_ID`（Bield 设备 ID）和 `FLEET_SAMPLE_FILE`（私有目录中的绝对路径）。不配置时关闭此功能。
-- 将 deploy/mac_metrics.py 放在目标用户的 ~/.local/share/easyfleet/ 下。将 deploy/metrics.plist 中的 __HOME__ 和 __URL__ 换成该用户主目录和专用 HTTPS 入口，保存为 ~/Library/LaunchAgents/asia.easyfleet.metrics.plist。通过 launchctl bootstrap 在该用户图形会话中加载。停止时使用 launchctl bootout 卸载该服务。
-- 每 30 秒上报 CPU、内存、磁盘、负载与开机时长。采样时间由 Mini 生成，读写时仅保留最近一小时，离线或超过两分钟不显示当前值。只补充 EasyFleet，不写入 Bield。通过 /api/status 和 /api/history/{id} 核对连续采样。
-
-### 多设备项目目录
-
-工作台通过每台设备的 Multica daemon ID 绑定目录。保留原有 `-directory-daemon` 给主目录服务，额外设备通过 `FLEET_FOLDER_PEERS=fleet-folders-mac=<Mac的daemon ID>,local=<Mini的daemon ID>` 映射，并逐台添加 `-location <daemon ID>=Projects`。每个远端使用不同的固定代理 Host 和独立队列。网关仅允许对应设备访问其专用 /_directories/ 入口，覆盖 Host，禁止将浏览器传入的 Host 用作设备身份。远端使用 deploy/directory.plist 和 deploy/directories.py。local 使用工作台运行账户的主目录，在本机调用 /usr/bin/python3。只有原主目录服务可上报独立采样。
-
-验收时依次切换设备，检查文件夹名称、进入下一级、选用后自动填名以及切换设备清除旧选择。目录选择范围不限制任务本身的执行权限。
-
-### 临时工作区
-
-每台执行设备默认显示一个临时对话入口。点击设备继续上次对话，保留执行工具、模型和思考强度。普通新对话选择同一设备和相同配置时会续用该对话，改变配置后从新对话发送或显式新建独立任务会使用新的上下文。项目和命名专家保留独立会话。
-
-在当前临时对话单独发送 `/clear` 或点击「清空上下文」（手机上在设置中），会沿用执行配置并创建空白会话，不向模型发送命令。执行或排队期间不能清空，请先处理草稿和附件。旧会话在 EasyFleet 的「归档」中查看，不删除 Multica 记录或设备上的文件。不同浏览器并发创建时，刷新后按设备和会话创建时间归并。
+| 浏览全部文档目录 | [文档索引](docs/README.md) |
+| 生产私网部署、反代、回滚与功能验收 | [部署与回滚手册](docs/deployment.md) |
+| 接入 Linux 服务器（采样、SSH 与访问控制） | [Linux 服务器接入指南](docs/linux-onboarding.md) |
+| 新设备邀请、手机审批配对与 Mac 接入助手 | [设备接入与审批](docs/device-enrollment.md) |
+| Multica 调度集成与会话边界 | [Multica 集成说明](docs/multica-integration.md) |
+| 打 tag、CI 自动发版、`.deb` 与 macOS 公证 `.dmg` | [版本与发布](docs/RELEASING.md) · [更新记录](CHANGELOG.md) |
+| 设计原则与交互约束 | [DESIGN.md](DESIGN.md) · [PRODUCT.md](PRODUCT.md) |
