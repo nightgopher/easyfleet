@@ -1,0 +1,61 @@
+package daemon
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestFleetMagpieFailure(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	now := time.Now()
+	dir := filepath.Join(home, ".config", "magpie", "routing")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, now.Format("2006-01-02")+".jsonl")
+	const tail = "desktop keeps its sign-in encrypted"
+	const msg = "WorkBuddy: " + tail + " (502) (code model_request_failed)"
+	record := `{"time":"` + now.Format(time.RFC3339Nano) + `","agent":"zcode","session":"abc","group":{"ref":"auto/glm"},"done":true,"status":502,"error":"` + tail + `",
+ "order":[{"id":"a","provider":"zcode"},{"id":"b","provider":"ea-easycode"},{"id":"c","provider":"workbuddy"}],
+ "tries":[{"id":"a","status":502,"error":"connect ECONNREFUSED 127.0.0.1:7890 private"},
+ {"id":"b","status":503,"error":"EasyCode catalog unavailable private"},
+ {"id":"c","status":502,"error":"` + tail + ` private"},
+ {"id":"b","status":503,"error":"EasyCode catalog unavailable"}]}`
+	record = strings.ReplaceAll(record, "\n", "")
+	if err := os.WriteFile(file, []byte(record+"\n{broken"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	task := Task{WorkspaceSlug: "easyfleet", ChatSessionID: "chat"}
+	start := now.Add(-time.Minute)
+	call := func(model, session string, when time.Time) string {
+		return fleetMagpieFailure(task, "zcode", model, session, when, msg)
+	}
+	const model = "magpie/auto/glm"
+	got := call(model, "sess_abc", start)
+	if strings.Contains(got, "private") || strings.Count(got, "EasyCode") != 1 || !strings.Contains(got, "7890") ||
+		strings.Index(got, "ZCode") < 0 || strings.Index(got, "ZCode") > strings.Index(got, "EasyCode") ||
+		strings.Index(got, "EasyCode") > strings.Index(got, "WorkBuddy") {
+		t.Fatal(got)
+	}
+	for _, other := range []string{call(model, "sess_ab", start), call("magpie/auto/other", "abc", start), call(model, "abc", now.Add(time.Second)), call("magpie/zcode/glm", "abc", start), fleetMagpieFailure(task, "pi", model, "abc", start, msg)} {
+		if other != msg {
+			t.Fatal(other)
+		}
+	}
+	task.WorkspaceSlug = "other"
+	if call(model, "abc", start) != msg {
+		t.Fatal("different workspace")
+	}
+	task.WorkspaceSlug = "easyfleet"
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	if call(model, "abc", start) != msg {
+		t.Fatal("missing log")
+	}
+}
