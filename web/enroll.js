@@ -1,6 +1,6 @@
 'use strict'
 ;(()=>{
- const kinds={mac:'我的 Mac',team:'同事的 Mac',phone:'手机或平板',linux:'Linux 工作站'}
+ const kinds={mac:'我的 Mac',team:'同事的 Mac',phone:'手机或平板',linux:'Linux 工作站',windows:'Windows 工作站'}
  const states={pending:'待审批',active:'已接入',invite:'待使用'}
  async function manage(){
   const dialog=document.createElement('dialog')

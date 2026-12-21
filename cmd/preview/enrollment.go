@@ -220,7 +220,7 @@ func serveEntry(w http.ResponseWriter, r *http.Request, action string) {
 			return
 		}
 		if len(in.Name) > 120 || in.Name == "" || strings.ContainsAny(in.Name, "\r\n\x00") ||
-			(in.Kind != "mac" && in.Kind != "team" && in.Kind != "phone" && in.Kind != "linux") {
+			(in.Kind != "mac" && in.Kind != "team" && in.Kind != "phone" && in.Kind != "linux" && in.Kind != "windows") {
 			w.WriteHeader(400)
 			return
 		}

@@ -102,6 +102,16 @@ func TestDeviceEntry(t *testing.T) {
 	v = send(admin, list, 200)
 	send(admin, `{"action":"approve","id":"`+id(v)+`"}`, 200)
 	send(check, "", 204)
+	send(admin, `{"action":"revoke","id":"`+id(v)+`"}`, 200)
+	send(join, `{"action":"request","kind":"windows","name":"Windows PC"}`, 200)
+	send(check, "", 403)
+	v = send(admin, list, 200)
+	send(admin, `{"action":"approve","id":"`+id(v)+`"}`, 200)
+	send(check, "", 204)
+	if send("/_entry/status", "", 200)["kind"] != "windows" {
+		t.Fatal("missing Windows device type")
+	}
+	send("/_entry/metrics", sample, 403)
 	saveEntries(file, []enrollment{{State: "invite", Digest: entryHash(tok), Until: time.Now().Unix() - 1}})
 	send(join, redeem, 410)
 }

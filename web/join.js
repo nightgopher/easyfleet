@@ -25,6 +25,10 @@
     const mac=v.state==='legacy'||v.kind==='mac'||v.kind==='team'
     pick('kit').hidden=!mac
     pick('pairMac').hidden=!mac||v.state!=='active'
+    if(v.kind==='windows'){
+     show('Windows 工作站已接入',v.ip+' · 已开通工作台访问。','如需在此电脑执行任务，请在本机登录 Multica 命令行并启动执行端。','done')
+     return
+    }
     if(!pick('pairMac').hidden){
      show('用手机扫码登录',v.ip+' · 在这台 Mac 上点「显示登录二维码」，用手机相机扫码。','手机浏览器没登录？在已登录的 EasyFleet 打开「设备 → 确认新设备登录」，输入电脑上的 10 位配对码。要在本机执行任务，请运行接入助手。','done')
      return

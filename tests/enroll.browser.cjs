@@ -6,7 +6,7 @@ const path=require('node:path')
  try{
   const p=await browser.newPage({serviceWorkers:'block',viewport:{width:360,height:800},isMobile:true,hasTouch:true})
   p.setDefaultTimeout(4500)
-  let state='new',records=[],calls=0
+  let state='new',kind='team',records=[],calls=0
   const errors=[],token='1'.repeat(48)
   p.on('pageerror',e=>errors.push(String(e)))
   p.on('dialog',d=>d.accept())
@@ -14,10 +14,11 @@ const path=require('node:path')
    const req=route.request(),url=new URL(req.url()),x=url.pathname
    if(url.hostname!=='preview.test')return route.abort()
    const body=req.postDataJSON()
-   if(x==='/_entry/status')return route.fulfill({json:{state,ip:'100.64.0.4',kind:'team'}})
+   if(x==='/_entry/status')return route.fulfill({json:{state,ip:'100.64.0.4',kind}})
    if(x==='/_entry/join'){
     calls++
     if(body.action==='redeem')assert.equal(body.token,token)
+    if(body.action==='request')kind=body.kind
     state=body.action==='redeem'?'active':'pending'
     return route.fulfill({json:{}})
    }
@@ -35,6 +36,7 @@ const path=require('node:path')
   })
   await p.goto('https://preview.test/#devices')
   await p.tap('[data-enroll]')
+  assert.equal(await p.locator('.inviteBox option[value=windows]').count(),1)
   await p.fill('.inviteBox input[name=name]','新电脑')
   await p.tap('.inviteBox form button')
   await p.waitForSelector('.inviteResult input')
@@ -53,6 +55,12 @@ const path=require('node:path')
   state='new';await p.reload();await p.fill('#request input','同事电脑');await p.tap('#request button')
   await p.getByText('等待管理员批准').waitFor()
   state='active';await p.tap('#retry');await p.waitForSelector('#enter')
+  state='new';await p.reload();await p.selectOption('#request select','windows')
+  await p.fill('#request input','Windows PC');await p.tap('#request button')
+  await p.getByText('等待管理员批准').waitFor()
+  assert.equal(kind,'windows')
+  state='active';await p.tap('#retry');await p.getByText('Windows 工作站已接入').waitFor()
+  assert(await p.isHidden('#kit'));assert(await p.isHidden('#pairMac'))
   assert.deepEqual(errors,[])
   console.log('PASS mobile invite, revoke, redeem, request, approval')
  }finally{await browser.close()}
