@@ -24,9 +24,9 @@
    if(v.state==='active'||v.state==='legacy'){
     const mac=v.state==='legacy'||v.kind==='mac'||v.kind==='team'
     pick('kit').hidden=!mac
-    pick('pairMac').hidden=!mac||v.state!=='active'
+    pick('pairMac').hidden=v.state!=='active'||(!mac&&v.kind!=='windows')
     if(v.kind==='windows'){
-     show('Windows 工作站已接入',v.ip+' · 已开通工作台访问。','如需在此电脑执行任务，请在本机登录 Multica 命令行并启动执行端。','done')
+     show('Windows 工作站已接入',v.ip+' · 已开通工作台访问。','可用已登录的手机扫码登录。要在本机执行任务，请从 Multica 命令行发起登录，再确认本机授权。','done')
      return
     }
     if(!pick('pairMac').hidden){

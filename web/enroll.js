@@ -87,7 +87,8 @@
     }
     info=await r.json()
     details.hidden=false
-    status.textContent=info.name+' · '+info.ip+' · '+(info.type==='team'?'同事的 Mac':'个人 Mac')
+    const deviceType={mac:'个人 Mac',team:'同事的 Mac',windows:'Windows 工作站'}[info.type]||'电脑'
+    status.textContent=info.name+' · '+info.ip+' · '+deviceType
     find('strong').textContent='核对码　'+info.compare
     find('div p').textContent='将以 '+info.account+' 登录这台电脑，允许使用该账号的工作区权限。仅在电脑由你本人使用、核对码一致时确认。请勿代同事授权。'
    }catch(e){status.textContent=e.message}

@@ -125,7 +125,7 @@ func fleetRequest(w http.ResponseWriter, r *http.Request, in *fleetInput) bool {
 func fleetTarget(w http.ResponseWriter, r *http.Request) (fleetPeer, bool) {
 	var p fleetPeer
 	raw, e := base64.RawURLEncoding.DecodeString(r.Header.Get("X-Fleet-Enrollment"))
-	if e != nil || json.Unmarshal(raw, &p) != nil || len(p.Grant) != 32 || p.IP != r.Header.Get("X-Forwarded-For") || p.Name == "" || (p.Kind != "team" && p.Kind != "mac") {
+	if e != nil || json.Unmarshal(raw, &p) != nil || len(p.Grant) != 32 || p.IP != r.Header.Get("X-Forwarded-For") || p.Name == "" || (p.Kind != "team" && p.Kind != "mac" && p.Kind != "windows") {
 		w.WriteHeader(403)
 		return p, false
 	}

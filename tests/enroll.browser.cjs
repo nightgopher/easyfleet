@@ -60,7 +60,11 @@ const path=require('node:path')
   await p.getByText('等待管理员批准').waitFor()
   assert.equal(kind,'windows')
   state='active';await p.tap('#retry');await p.getByText('Windows 工作站已接入').waitFor()
-  assert(await p.isHidden('#kit'));assert(await p.isHidden('#pairMac'))
+  assert(await p.isHidden('#kit'));assert(await p.isVisible('#pairMac'))
+  for(kind of ['phone','linux']){
+   await p.reload();await p.waitForSelector('#enter')
+   assert(await p.isHidden('#kit'));assert(await p.isHidden('#pairMac'))
+  }
   assert.deepEqual(errors,[])
   console.log('PASS mobile invite, revoke, redeem, request, approval')
  }finally{await browser.close()}

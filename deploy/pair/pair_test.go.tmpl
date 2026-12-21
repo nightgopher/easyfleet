@@ -3,6 +3,8 @@ package handler
 import (
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
@@ -87,6 +89,45 @@ func TestFleetPairHTTP(t *testing.T) {
 		h.FleetStart(w, req)
 		if w.Code != 403 {
 			t.Fatal(key, w.Code)
+		}
+	}
+}
+
+func TestFleetPairWindows(t *testing.T) {
+	h := new(Handler)
+	post := func(action, kind, body string) *http.Request {
+		r := httptest.NewRequest("POST", "https://"+fleetHost+"/auth/fleet-"+action, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Origin", "https://"+fleetHost)
+		r.Header.Set("X-Fleet", "1")
+		r.Header.Set("X-Forwarded-For", "100.64.0.10")
+		raw := `{"Grant":"0123456789abcdef0123456789abcdef","Name":"Test PC","Kind":"` + kind + `","IP":"100.64.0.10"}`
+		r.Header.Set("X-Fleet-Enrollment", base64.RawURLEncoding.EncodeToString([]byte(raw)))
+		return r
+	}
+	for _, kind := range []string{"phone", "linux", "unknown", ""} {
+		w := httptest.NewRecorder()
+		h.FleetStart(w, post("start", kind, "{}"))
+		if w.Code != 403 || len(w.Result().Cookies()) != 0 {
+			t.Fatalf("unexpected pairing for %q: %d", kind, w.Code)
+		}
+	}
+	w := httptest.NewRecorder()
+	h.FleetStart(w, post("start", "windows", "{}"))
+	var reply struct{ Code, QR string }
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &reply) != nil || len(reply.Code) != 10 || reply.QR == "" || len(w.Result().Cookies()) != 1 {
+		t.Fatal("missing Windows pairing response", w.Code)
+	}
+	for _, check := range []struct {
+		kind string
+		want int
+	}{{"mac", 403}, {"windows", 202}} {
+		r := post("poll", check.kind, `{"code":"`+reply.Code+`"}`)
+		r.AddCookie(w.Result().Cookies()[0])
+		out := httptest.NewRecorder()
+		h.FleetPoll(out, r)
+		if out.Code != check.want {
+			t.Errorf("poll as %s returned %d", check.kind, out.Code)
 		}
 	}
 }

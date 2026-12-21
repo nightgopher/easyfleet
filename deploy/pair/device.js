@@ -2,17 +2,20 @@
 ;(()=>{
  const el=id=>document.getElementById(id)
  const params=new URLSearchParams(location.search)
- const cb=params.get('cli_callback')||'', state=params.get('cli_state')||''
+ // Retain only a validated loopback handoff in this history entry across reloads.
+ const saved=!location.search&&history.state?.fleetCLI
+ const cb=params.get('cli_callback')||saved?.cb||'', state=params.get('cli_state')||saved?.state||''
  const local=/^http:\/\/(?:127\.0\.0\.1|localhost):[1-9][0-9]{0,4}\/callback$/.test(cb)&&/^[a-f0-9]{32}$/.test(state)
  const original='/login?'+new URLSearchParams(local?{cli_callback:cb,cli_state:state,fleet_skip:'1'}:{fleet_skip:'1'})
  el('normal').href=original
- history.replaceState(null,'','/auth/fleet-device')
+ history.replaceState(local?{fleetCLI:{cb,state}}:null,'','/auth/fleet-device')
  let timer
  async function post(action,data){
   return fetch('/auth/fleet-'+action,{method:'POST',redirect:'error',cache:'no-store',headers:{'X-Fleet':'1','Content-Type':'application/json'},body:JSON.stringify(data),signal:AbortSignal.timeout(10000)})
  }
- function stop(msg,retry=true){
+ function stop(msg,retry=true,label='生成新二维码'){
   clearTimeout(timer)
+  el('retry').textContent=label
   el('details').hidden=true;el('status').textContent=msg;el('retry').hidden=!retry
  }
  function success(){
@@ -21,11 +24,13 @@
   location.replace(local?original:'https://easyfleet.hwj123hwj.asia/')
  }
  async function start(){
-  stop('正在核对设备…',false)
+  stop('正在核对设备并生成二维码…',false)
   try{
    const r=await post('start',{})
    if(r.status===409)return success()
-   if(!r.ok)return stop(r.status===403?'请先在 EasyFleet 接入页批准此 Mac。':'暂时无法配对，请稍后重试或使用常规登录。')
+   if(r.status===403)return stop('无法确认这台电脑的扫码权限。请在 EasyFleet 核对设备审批状态，或改用 Multica 常规登录。',true,'重新核对设备')
+   if(r.status===429)return stop('请求过于频繁，请稍后再试或使用 Multica 常规登录。',true,'重新尝试')
+   if(!r.ok)return stop('暂时无法配对，请稍后重试或使用常规登录。')
    const v=await r.json()
    el('device').textContent=v.name+' · '+v.ip
    el('qr').src='data:image/png;base64,'+v.qr
