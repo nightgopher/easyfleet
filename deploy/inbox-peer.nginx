@@ -1,0 +1,17 @@
+    # Private inbox worker on Alice only. Keep inside the peer-only TLS vhost.
+    location = /_easyfleet/inbox-peer {
+      allow 100.64.0.7;
+      deny all;
+      if ($request_method != POST) { return 405; }
+      if ($http_origin != "") { return 403; }
+      if ($ssl_server_name != "multica.hwj123hwj.asia") { return 403; }
+      client_max_body_size 8m;
+      proxy_pass_request_headers off;
+      proxy_set_header Authorization $http_authorization;
+      proxy_set_header Content-Type application/json;
+      proxy_pass http://unix:/run/fleet/inbox-peer.sock:;
+      proxy_read_timeout 85s;
+      proxy_next_upstream off;
+      proxy_buffering off;
+      access_log off;
+    }

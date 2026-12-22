@@ -427,3 +427,36 @@ dialog.quietDialog{width:min(570px,94vw);max-height:88dvh;margin:auto;padding:22
 .captionPreview>div:last-child:not([hidden]){display:flex;gap:12px;flex-wrap:wrap}
 .captionPreview>div:last-child label{flex:1;min-width:95px;font-size:12px;color:var(--sub)}
 .captionPreview input[type=range]{display:block;width:100%;accent-color:var(--accent)}
+
+#inboxPage .section{flex-wrap:wrap;gap:8px;margin:10px 0 0}
+#inboxPage h2{font-size:16px;margin:0;overflow-wrap:anywhere}
+#inboxPage #inboxError{color:var(--warn)}
+#inboxTabs{margin:18px 0;border-bottom:1px solid var(--line);gap:18px}
+#inboxTabs[hidden]{display:none}
+#inboxTabs button{border-radius:0;border-bottom:2px solid transparent;color:var(--sub)}
+#inboxTabs button[aria-pressed=true]{border-color:var(--accent);color:var(--accent);font-weight:650}
+.inboxItem{overflow-wrap:anywhere}
+.inboxItem .section:first-child{margin:0 0 4px!important}
+.inboxItem details{display:inline-block;margin-left:10px;color:var(--sub);font-size:12px;max-width:95%}
+.inboxItem summary{cursor:pointer}
+.inboxItem blockquote{margin:14px 0;background:var(--wash);padding:12px 16px;border-left:3px solid var(--line);white-space:pre-wrap}
+.inboxItem .roleActions{margin-top:14px}
+.inboxItem textarea{line-height:1.65}
+.inboxEmpty{padding:42px 0;text-align:center}
+
+/* Feishu message preferences and preview */
+#inboxPanel[hidden],#inboxPage button[hidden]{display:none}
+#inboxPanel{margin:16px 0;background:var(--wash)}
+#inboxPage :is(input,select,textarea){width:100%;min-width:0;max-width:100%;box-sizing:border-box;padding:10px 12px;margin:6px 0 12px;border-radius:9px}
+#inboxPage label{display:block;min-width:0;font-size:14px;font-weight:550}
+#inboxPage :is(input,select,textarea){font-size:14px;font-weight:400}
+#inboxPage .delivery{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+#inboxPage .deliveryPreview{margin:4px 0 10px}
+#inboxPage .sample{margin:6px 0;border-radius:10px;border:1px solid var(--line);overflow:hidden;white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.7}
+#inboxPage .sample :is(div,strong){display:block;padding:10px 14px}
+#inboxPage .sample.interactive strong{color:#2453ba;background:#e9f0ff}
+#inboxPage .sample.interactive div+div{border-top:1px solid var(--line)}
+#inboxPage .sample.text{background:var(--wash)}
+#inboxPage .inboxLink{color:var(--accent);font-size:13px}
+#inboxPage .roleActions{flex-wrap:wrap}
+#inboxPanel small{display:block;margin:4px 0 12px;line-height:1.6}

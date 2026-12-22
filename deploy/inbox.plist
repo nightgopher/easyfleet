@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>asia.easyfleet.inbox</string>
+<key>ProgramArguments</key><array>
+<string>/usr/bin/python3</string><string>-IB</string>
+<string>__HOME__/.local/share/easyfleet/feishu-assistant/inbox_peer.py</string>
+</array>
+<key>KeepAlive</key><true/>
+<key>RunAtLoad</key><true/>
+<key>ProcessType</key><string>Background</string>
+<key>ThrottleInterval</key><integer>12</integer>
+<key>Umask</key><integer>63</integer>
+</dict></plist>

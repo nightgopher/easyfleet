@@ -1577,6 +1577,7 @@ const dispatch = (() => {
     go('agent','expert-'+key)
   }
   async function expertCenter(key){
+    if(key==='inbox')return feishuInbox.open(meetingCall)
     if(key==='product-settings')return productSettingsPage()
     view.innerHTML='<div class="rolePage expertHub"><div class="section"><h1>专家中心</h1><button id="createExpert" class="primary">'+icon('plus')+'新建专家</button></div>'+
       '<p>为不同工作保留独立的对话、资料和偏好。</p><div id="expertGrid">正在读取专家…</div>'+
@@ -1591,9 +1592,10 @@ const dispatch = (() => {
         if(!r)throw Error('专家不存在')
         return editExpert(r,models,selectiveSupported)
       }
-      grid.innerHTML=roles.map(r=>'<section class="box expertCard"><div class="expertHead">'+badgeHTML(r)+'<div><h2>'+esc(r.name)+'</h2><small>'+esc(expertRuntime(r))+'</small></div></div>'+
+      grid.innerHTML=feishuInbox.card+roles.map(r=>'<section class="box expertCard"><div class="expertHead">'+badgeHTML(r)+'<div><h2>'+esc(r.name)+'</h2><small>'+esc(expertRuntime(r))+'</small></div></div>'+
         '<p>'+esc(r.prompt)+'</p><small>'+esc([r.project?projectByID(r.project)?.title||'项目不可用':'独立对话',r.sources.length?r.sources.length+' 份资料':'',r.meeting?'飞书参会':''].filter(Boolean).join(' · '))+'</small>'+
         '<div class="roleActions"><button class="primary" data-expert="'+r.id+'">对话</button><button data-go="roles/'+r.id+'">配置</button>'+(r.meeting?'<button data-go="meetings/with-'+r.id+'">参会</button>':'')+'</div></section>').join('')
+      feishuInbox.count(meetingCall)
       grid.querySelectorAll('[data-expert]').forEach(b=>b.onclick=()=>launchExpert(b.dataset.expert))
     }catch(e){grid.textContent=e.message}
   }
@@ -1896,6 +1898,7 @@ const dispatch = (() => {
       setupLibrary()
       meetingUpdates()
       setInterval(meetingUpdates,30000)
+      setInterval(()=>feishuInbox.count(meetingCall),30000)
       setInterval(async()=>{
         if(syncing||busy||checking||document.hidden||!['agent','overview'].includes(page))return
         syncing=true

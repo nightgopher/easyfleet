@@ -23,6 +23,7 @@ lock = threading.RLock()
 active = {'joining', 'listening', 'stopping', 'uncertain'}
 jobs = {}
 model_env = {}
+inbox = None
 
 
 def ready():
@@ -183,6 +184,8 @@ def summary(j):
 
 def request(owner, req):
     action = req.get('action','list')
+    if action.startswith('inbox-'):
+        return inbox.handle(owner, req) if inbox else dict(configured=False, count=0)
     with lock:
         if action=='experts' or action.startswith('expert-'):
             return experts['handle'](owner,req,globals())
@@ -261,6 +264,7 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
+    global inbox
     # Do not forward unrelated EasyAgent configuration to child processes.
     for k in list(os.environ):
         if k not in ('PATH','HOME','USER','LANG','LC_ALL','PI_CODING_AGENT_DIR','EA_API_KEY','XDG_RUNTIME_DIR'):
@@ -280,6 +284,11 @@ def main():
                 update(j,phase='review_failed')
             elif j['phase'] in ('joining','stopping'):
                 update(j,phase='join_failed')
+        module = ROOT/'deploy/feishu_inbox.py'
+        if (HOME/'alice.key').exists():
+            inbox = runpy.run_path(str(ROOT/'deploy/inbox_peer.py'))['serve'](HOME)
+        elif module.is_file():
+            inbox = runpy.run_path(str(module))['setup'](HOME, save, model_env)
         server.serve_forever()
 
 

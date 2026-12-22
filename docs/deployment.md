@@ -135,6 +135,50 @@ multica --profile easyfleet runtime profile create --runtime-type pi --command-n
 - 在 `#roles` 新建或配置专家，在 `#agent` 选择专家。Mini 的 Pi 讨论不使用工具，续聊引用最近 20 条消息。配置和对话按用户保存在运行目录的 experts 下，备份时保留该目录。选择设备上的 Pi 或 EasyAgent 会通过 Multica 建立独立会话，沿用对应工具的执行权限。
 - 开启飞书参会的专家共用 easyagent 助手。粘贴邀请后需确认入会。
 
+### 飞书消息助手
+
+- 更新工作台二进制（静态文件白名单新增 `/inbox.js`）、`web/index.html`、`web/inbox.js`、`web/dispatch.js`、`web/dispatch.css`、`deploy/meeting_service.py` 和 `deploy/feishu_inbox.py`。复用 Mini 现有专家服务的私有套接字和配对所有者校验。一个运行目录绑定一位 Multica 用户。
+- 以运行服务的用户准备专用的 lark-cli 配置，完成用户身份授权。需能核实本人、搜索本人消息、读取聊天上下文、以用户身份回复原消息。按公司授权范围选择可处理工作消息的 Pi 模型，使用 `lark-cli` 1.0.96 的命令格式。不要切换默认配置，不要用会议 bot 代替用户授权。若 EasyAgent 已为同一账号拟稿，先决定保留哪一路，避免重复提醒。
+- 在 Mini 运行 `python3 -IB deploy/feishu_inbox.py --owner MULTICA_USER_ID --profile LARK_PROFILE --model APPROVED_PI_MODEL`，替换三个参数。Mini 复用已有的 EasyAgent 助手时使用 `--profile easyfleet-meeting`，追加 `--expect-app "EXPECTED_APP_NAME" --source recent`（替换为飞书中实际显示的应用名称），按应用名称和用户身份核对。显式指定用户身份读写，会议继续显式使用 bot 身份。脚本只核对身份并首次创建 `~/.local/share/easyfleet/meeting-runtime/inbox.json`，不保存令牌。确认没有正在进行的会议和整理任务后再重启专家服务与工作台。未配置时助手关闭。
+- 进入 `#roles/inbox` 开启。每轮查询个人私聊及群内直接 @ 自己的消息，首次从开启时刻开始，重叠 3 分钟，按消息 ID 去重，重启最多补最近 24 小时。`recent` 模式无需 `search:message`，读取最近活跃的前 100 个会话，在连续两个会话没有窗口内消息时停止。本地排除机器人、普通群消息和 @ 全体，单会话每轮最多读 250 条，高流量或长时间离线可能漏消息。每条候选从最新 30 条中复核，支持纯文本、富文本和飞书 CLI 返回的卡片可见文字。卡片和富文本在发送前还会核对原始版本。私聊合并最多 4 条连续纯文本来信，群聊仅在直接提及本人时拟稿。超过 6000 字、附件、已回复或已变化的消息留给人工查看。检索模式的结果取决于飞书索引时延及用户授权。
+- 对外发送均需本人在 EasyFleet 或绑定的飞书私聊卡片点击确认。发送前复核账号和消息，按原消息 ID 回复。结果不明先在飞书核对，禁止自动重发。暂停会丢弃待处理草稿。活动配置的本地状态文件 `inbox-*.json` 包含原文和回复，权限 0600，服务运行时自动清除约 24 小时前的记录。解绑或切换配置时先暂停、停服，按数据保留要求处理原配置和状态文件，不要将其打入日志或安装包。
+- 离线验证使用 `python3 tests/feishu_inbox_test.py` 和 `node tests/inbox.browser.cjs`。回退需一起恢复工作台和专家服务文件。
+
+#### Alice 常驻模式
+
+- 工作台和飞书授权入口留在 Mini。Mini 专家服务检测到运行目录的 `alice.key` 时通过 `deploy/inbox_peer.py` 启动连接服务，不启动本地巡检。私网网关的 17443 Multica 站点增加 `deploy/inbox-peer.nginx`，仅 Alice 可以通过已校验主机名的 HTTPS 连接，转给用户私有的 `~/easyfleet/socket/inbox-peer.sock`。不要把该路由加在默认或公网站点。认证失败、断线或不确定的回复都不能自动代发。
+- Alice 上 `~/Library/LaunchAgents/asia.easyfleet.inbox.plist` 由 `deploy/inbox.plist` 替换 `__HOME__` 安装，登录后运行 `~/.local/share/easyfleet/feishu-assistant/inbox_peer.py`。同目录需有 `feishu_inbox.py`、非令牌绑定信息 `inbox.json` 和两端一致的随机 `alice.key`（32 字节转十六进制，权限 0600）。独立的 `candidate.key` 仅在 Mini 生成和保存，用于核实消息来源。飞书用户令牌和应用密钥不复制。Alice 通过当地的 `~/.local/bin/fleet-magpie` 使用已授权的 EasyCode 模型。待处理和处理记录在 Alice 上保留约 24 小时。
+- 首次迁移应先用模拟材料验证，旧端停止巡检后再交接时间游标。若有待处理或结果不明的发送，先核对再切换。不要同时运行两个巡检进程。通过工作台核对 `node=alice-mbp`、两轮同步时间递增及错误账号被拒绝。Alice 需要保持供电、登录和私网连接。若回退，先卸载 Alice 的 LaunchAgent，核对最后已处理消息和发送结果，在 Mini 恢复之前的部署和网关配置，确认没有双端巡检后再开启。
+- 升级时，先确认当前模式与配置，保留两端绑定。不要将临时密钥或收件箱内容提交到仓库。测试使用 `python3 -B tests/inbox_peer_test.py`、`python3 -B tests/feishu_inbox_test.py` 和 `node tests/inbox.browser.cjs`。
+
+#### 飞书本人私聊和确认卡片
+
+- Mini 的专家服务同目录放置 `deploy/inbox_assistant.py`，在 meeting-runtime 建立权限 0600 的 `owner-chat.enabled` 后重启专家服务。先检查会议及发送队列空闲。移除该标志并重启即可关闭私聊和卡片，保留工作台功能。应用需开启机器人和长连接卡片回调 `card.action.trigger`。用 `lark-cli event status --profile easyfleet-meeting` 核对消费者。不要让第二个程序抢占同一应用回调。
+- Mini 核对应用、绑定账号及机器人 open_id，通过最近会话找到本人和机器人的私聊，收到本人私聊事件立即检查，保留约 7 秒一次的轮询，重启最多补 15 分钟。只响应启用后的本人私聊。支持纯文本和富文本中的标题、文字段落、链接标签。图片、语音、文件和无法完整解析的混合消息会提示改用文字。问候、时间和待回复数量直接回答。Mini 读取 meeting-runtime 下的 `owner-timezone`（IANA 时区，默认 Asia/Shanghai），与北京时间不同时并列展示。待确认只统计 ready，结果不明单列核对。其他问题转给 Alice，使用最近 4 轮私聊和最多 12 条已收录记录的摘要。私聊历史只在内存保留，空闲超过 30 分钟后不再引用。聊天没有发送权限。卡片正文和私聊回复会出现在本人的飞书会话中，飞书的保存时间独立于本地收件箱。
+- 长连接订阅 `im.message.receive_v1`，仅用于唤醒读取。核对原消息发送人和会话后，对两分钟内的本人私聊用机器人身份加 `Typing` 表情。需应用权限 `im:message.reactions:write_only` 或 `im:message`。收信和顺序答复独立进行，回答结束、暂停或等待超过三分钟后撤回表情，重启时清理遗留表情。表情失败不会阻断答复。
+- Mini 的 `bot-*.json` 只记录绑定、游标、消息标识、临时表情标识和卡片版本状态，切勿上传。确认时核验本人、卡片 ID、草稿版本和当前状态，再共用工作台的单次授权与原会话复核。原卡片更新为核验中、已发送、失败、已失效或结果不确定。结果不明禁止自动重发。卡片接收异常时到工作台核对。离线回归使用 `python3 -B tests/inbox_assistant_test.py`，仅使用模拟联系人。
+
+- 本人私聊的简短答复直接发文字，群历史、群摘要、待确认清单和较长答复使用只读飞书卡片。群历史显示本页最后四条摘录，较早记录折叠。群摘要仅为同群原消息生成跳转，待确认清单仅跳转收件箱。模型不能创建按钮，摘要卡不能确认发信。查看群历史后十分钟内可追问「那你觉得现在怎么样了啊」，询问当前进展会回到该群最新一页。发送回执不明时不重发。
+
+- 在本人私聊点名询问来信或引用对应的个人草稿卡，按最近会话目录核对联系人，同名不猜测。只从该私聊最近 30 条里读取对方可见来信，跳过撤回和本人的回复。明确问卡片时定位最近一张，普通提问可关联一小时内最多三条后续补充。原文模式直接展示文字，评价请求交给现有模型。仅处理飞书返回的可见文字，卡内图片、按钮和链接不打开。读取不会恢复旧草稿或授权发送。
+
+#### 群历史
+
+- 在工作台选择「群历史」，或在群来信点「查看群历史」。飞书私聊支持「群历史 群名」「更早」「总结【群名】最近的讨论」「退出群历史」。可引用待确认群卡片追问上文。群名从最近活跃的至多 300 个群中匹配，多个结果按序号选择。工作台复用最近 100 个会话列表。每页读取 20 条，按飞书对本人开放的历史范围显示，跳过撤回与系统消息。翻页位置和群选择仅在内存中保留 10 分钟。
+- 私聊可以直接问「某某项目群怎么分工」「某某群最近有什么进展」。同名或简称命中多个群时先选择，回复序号会接着回答原问题。明确说「大群」「小群」且匹配 2 到 5 个群时，只用群资料核对人数，极值与相邻人数至少相差一倍才自动区分。查不到人数或差距较小时先请本人选择。候选群不会合并读取。
+- 分工问答从最新一页再向前查最多 10 页，每页 50 条，优先抽取任命、指派和交付记录，最多保留 26 条文字片段。询问全员分工且有多条明确指派时直接列出原话和发言日期，其他情况由已配置的助手模型整理。一般项目提问额外查最多 2 页，选取最多 24 条。卡片显示筛选后的检索数和参考数，超时回显相关原话。仅按需查询，群内附件和图片正文不参与分工汇总。普通翻页和引用图片仍走原有流程。
+- 只读浏览不会生成待办。询问摘要或群内直接提及本人并引用上文时，Mini 从本群取有限上下文，按发送人和引用位置匹配图片。仅取一条匹配消息中最多两张、每张不超过 4 MB 的图片。Mini 使用临时目录，Alice 使用本机 Vision 识字，只有文字片段和问题进入已配置的拟稿模型。图片识字可能出错，附件和外链内容不会自动读取。查历史不改动待确认卡，仍需本人逐条确认发送。
+- 两端均部署同版本的 inbox_history.py、inbox_peer.py、feishu_inbox.py，Mini 同步 inbox_assistant.py 和工作台 inbox.js。Mini 的 Python 需安装 Pillow 对较大图片生成识字预览。Alice 上在工作进程同目录执行 swiftc inbox_ocr.swift -o inbox-ocr。升级时先核实没有正在处理的发送和会议，保留卡片状态、收件箱和鉴权文件。用 python3 -B tests/inbox_history_test.py 验证隔离与只读行为。
+
+#### 沟通规则和主动消息
+
+- 在「飞书消息助手 → 沟通规则」中配置全局、联系人或群聊。按应用与授权用户隔离，联系人使用 open_id、群使用 chat_id。规则存放在 Alice 私有收件箱状态中，独立于 24 小时消息保留期，清除规则才会删除。可填写写作偏好和项目约定，不要填凭据。联系人的偏好同样用于群内直接 @ 的拟稿。只有命中规则的说明和本次要求随拟稿提交给配置的模型。优先级从高到低为本次、联系人、群聊、全局，空选项沿用上一级。修改草稿后，可检查并保存建议的措辞偏好。保存规则不会重写待确认的旧稿。
+- 「新建消息」从最近 100 个会话中过滤掉机器人、自身和非普通会话。Mini 保存候选 15 分钟，创建草稿和发送前复核对象。可以按要点拟稿或直接预览原文。点「同步到确认卡」可把本地编辑和所选格式同步到本人飞书卡片，未同步时卡片仍对应上次保存的版本。改变版本会使旧确认失效。
+- 默认本人纯文本。智能推荐按文本长度和行数选择格式。富文本和飞书卡片会把单独成行、不超过 48 字的首行作为标题。支持在本人确认卡上切换格式。选择机器人私聊会由机器人直接向对方发消息，群内需要该机器人有权限。权限或格式不支持时不自动更换身份或格式。机器人和个人真实送达需要分别验收。
+- 配套升级 Mini 的三个 inbox Python 文件、Alice 的 feishu_inbox.py 和 inbox_peer.py 及工作台 inbox.js 和 dispatch.css。离线验证使用 `python3 -B tests/inbox_delivery_test.py`、`python3 -B tests/inbox_assistant_test.py` 和 `node tests/inbox.browser.cjs`。升级或回退前核实没有发送中任务，保留收件箱和授权文件。
+
+### 飞书会议
+
 - 会议记录和旧链接保留在 `#meetings`。从 Multica 同源桥接 POST 到 `/_fleet/dispatch/meetings`。工作台校验登录用户、来源和已配对执行端的所有者，再访问私有 Unix 套接字。仅使用独立的 `easyfleet-meeting` 飞书配置，核对应用 ID 后以 bot 身份调用，不切换默认应用。新机需通过 `lark-cli profile add` 的标准输入交付 App Secret，切勿把密钥放在命令行、仓库或聊天记录。
 - 安装时将 `deploy/meeting_service.py`、`deploy/experts.py`、`deploy/fleet-meeting`、`agents/meeting/AGENTS.md` 连同工作台按原相对位置发布。Mini 的 `~/.local/share/easyfleet/meeting-runtime` 独立安装 `@earendil-works/pi-coding-agent@0.87.1`。其 `agent/models.json` 中的 magpie 提供方使用已有网关的 /v1 端点、openai-completions、环境变量引用 `$EA_API_KEY` 和模型 `ea-easycode/glm-5.3-flash`。确认个人服务已启用 linger，安装 `deploy/easyfleet-meetings.service` 至用户单元目录，执行 `systemctl --user daemon-reload` 和 `systemctl --user enable --now easyfleet-meetings`。工作台和会议服务需同用户运行。
 - 飞书机器人接受 9 位会议号。可粘贴邀请正文、官方入会链接或包含入会链接的富文本。纯消息跳转链接和日历分享链接不能直接入会。多个候选号码需要先保留一个。
