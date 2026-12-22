@@ -227,6 +227,9 @@
 .reply .bubble table{border-collapse:collapse;font-size:14px}
 .reply .bubble :is(th,td){border:1px solid var(--line);padding:6px 10px;min-width:6em;text-align:left}
 .reply .bubble th{background:#edf4f1}
+.turnHistory{width:100%;min-width:0;margin-top:8px}
+.turnHistory>summary{cursor:pointer;color:var(--accent);font-size:13px;font-weight:550;padding:5px 0}
+.turnHistory[open]>.bubble{box-sizing:border-box;border-left:2px solid #a4ccbe;padding-left:14px;margin:8px 0}
 .taskProgress{margin:12px 0 22px;overflow-wrap:anywhere}
 .taskProgress small{font-weight:400;color:var(--sub)}
 .taskProgress details{border-left:2px solid #a4ccbe;margin:6px 0}

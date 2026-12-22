@@ -1,0 +1,11 @@
+package agent
+
+// Enforce this per turn, including resumed sessions and fresh-session retries.
+// Never change the user's default sandbox or approve elevation.
+func fleetReadPolicy(turn map[string]any, opts ExecOptions) {
+	if !opts.FleetReadOnly {
+		return
+	}
+	turn["approvalPolicy"] = "never"
+	turn["sandboxPolicy"] = map[string]any{"type": "readOnly", "networkAccess": false}
+}

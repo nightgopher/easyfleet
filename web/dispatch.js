@@ -3037,7 +3037,10 @@ const dispatch = (() => {
   }
   const levels=()=>catalog.find(m=>m.id===model)?.thinking?.supported_levels||[]
   const loadingCatalog=()=>!catalog.length&&discovery==='正在读取模型…'
-  const picker=(key,label,items,i)=>'<label class="choice" data-caption="'+esc(label)+'" title="'+esc(label)+'">'+icon(i)+'<select aria-label="'+esc(label)+'" id="'+key+'"'+(current&&key!=='runtime'||busy||key==='model'&&loadingCatalog()||infraDraft&&['project','machine'].includes(key)?' disabled':'')+'>'+items+'</select>'+(!current||key==='runtime'?icon('chevron-down'):'')+'</label>'
+  const supportsDirectory=r=>projectID&&localDir(r)&&r?.metadata?.capabilities?.includes('easyfleet-directory-v1')
+  const canAsk=r=>supportsDirectory(r)&&r.provider==='codex'&&!r.profile_id
+  const modePrefix=/^\/(ask|isolated)(?: |$)/
+  const picker=(key,label,items,i)=>'<label class="choice" data-caption="'+esc(label)+'" title="'+esc(label)+'">'+icon(i)+'<select aria-label="'+esc(label)+'" id="'+key+'"'+(current&&key!=='runtime'&&key!=='directoryMode'||busy||key==='model'&&loadingCatalog()||infraDraft&&['project','machine'].includes(key)?' disabled':'')+'>'+items+'</select>'+(!current||key==='runtime'||key==='directoryMode'?icon('chevron-down'):'')+'</label>'
   const modelAction=(id,label,value,symbol)=>'<button class="choice modelAction" data-caption="'+label+'" title="切换'+label+'" type="button" id="'+id+'">'+icon(symbol)+'<span class="truncate">'+esc(value)+'</span>'+icon('chevron-down')+'</button>'
   function controls(){
     if(!$('#choices'))return
@@ -3085,6 +3088,10 @@ const dispatch = (() => {
       (current&&effort?modelAction('switchEffort','思考强度',levelNames[effort]||effort,'sparkles'):!current&&options.length?picker('effort','思考强度',option('','默认强度',!effort)+(!options.some(l=>l.value===effort)&&effort?option(effort,levelNames[effort]||effort,true):'')+options.map(l=>option(l.value,levelNames[l.value]||l.label,l.value===effort)).join(''),'sparkles'):'')+
       picker('project','关联项目',option('','临时工作区',!projectID)+projects.map(p=>option(p.id,p.title,p.id===projectID)).join('')+(projectID&&!projectByID(projectID)?option(projectID,archivedProject(projectID)?archivedProject(projectID).title+' · 已归档':'项目不可用',true,true):'')+(!current?option('new','＋ 新建项目',false):''),'database')+
       (current?'<button type="button" id="changeTarget" title="换设备、工具或模型继续本次对话">切换 / 交接</button><button type="button" id="delegate" title="临时指定一台或多台设备">@ 仅本条</button>':'<button type="button" aria-label="刷新模型" title="刷新模型" id="reloadModels">'+icon('refresh-cw')+'</button>')
+    if(!auto()&&supportsDirectory(selected)&&!isProduct(selected)){
+      $('#choices').insertAdjacentHTML('beforeend',picker('directoryMode','本条执行方式',option('','自动判断')+
+        (canAsk(selected)?option('ask','只读提问'):'')+option('isolated','独立工作树'),'database'))
+    }
     if(current&&!projectID&&temporaryDevice(chat(rootOf(current)))&&temporaryHead(selected)?.id===rootOf(current)){
       const clear=document.createElement('button')
       clear.type='button';clear.id='clearTemp';clear.textContent='清空上下文';clear.title='/clear · 旧对话会自动归档'
@@ -3098,6 +3105,12 @@ const dispatch = (() => {
     }
     $('#choices').onchange=e=>{
       const {id:key,value}=e.target
+      if(key==='directoryMode'){
+        const box=$('#prompt')
+        box.value=(value?'/'+value+' ':'')+box.value.trimStart().replace(modePrefix,'')
+        box.oninput();box.focus()
+        return
+      }
       if(current&&key==='runtime'){
         e.target.value=selected.id
         const agent=list.find(r=>r.id===value)
@@ -3182,7 +3195,7 @@ const dispatch = (() => {
     const device=auto()?(plan?.name||'待推荐'):selected?host(selected):'不可用'
     const location=resourceError||(!projectID?'临时目录':auto()?(plan?contextLabel(runtimes.find(r=>r.id===plan.id)):'选定设备后核对目录'):projectWarning()||contextLabel())
     const detail=[selected&&tool(selected),model||'默认模型',levelNames[effort]||effort].filter(Boolean).join(' · ')
-    el.innerHTML='<section class="box execution"><small>执行环境</small><b>'+esc(project)+'</b><span class="execDevice">'+(selected?dot(live(selected)):'')+esc(device)+'</span><small class="execDetail">'+esc(detail)+'</small><small class="execPath" title="'+esc(location)+'">'+esc(shortPath(location))+'</small></section>'+activeTasks.map(t=>'<div class="taskStatus">'+dot(true)+stage(t.status)+'<small>'+esc(labelFor(t.source))+'</small><small>工具调用 '+(streams.get(t.task_id)?.tools.length||0)+' 次</small></div>').join('')+infraPanel()
+    el.innerHTML='<section class="box execution"><small>执行环境</small><b>'+esc(project)+'</b><span class="execDevice">'+(selected?dot(live(selected)):'')+esc(device)+'</span><small class="execDetail">'+esc(detail)+'</small><small class="execPath" title="'+esc(location)+'">'+esc(shortPath(location))+'</small></section>'+activeTasks.map(t=>'<div class="taskStatus">'+dot(true)+stage(t.status)+'<small>'+esc(labelFor(t.source))+'</small><small>'+(t.status==='waiting_local_directory'?esc(waitInfo(streams.get(t.task_id)?.blocker||directoryHolder(t))):'工具调用 '+(streams.get(t.task_id)?.tools.length||0)+' 次')+'</small></div>').join('')+infraPanel()
   }
   function state(){
     renderContext()
@@ -3201,6 +3214,8 @@ const dispatch = (() => {
       el.title=el.disabled?(stop?'本轮结束后可以切换':'等待会话同步'):
         el.classList.contains('modelAction')?'切换模型与思考强度':el.id==='delegate'?'临时指定一台或多台设备':'换设备、工具或模型继续本次对话'
     }
+    const directoryMode=$('#directoryMode')
+    if(directoryMode?.options)directoryMode.value=promptText().match(modePrefix)?.[1]||''
     const clear=$('#clearTemp')
     if(clear)clear.disabled=busy||stop||readingSession||!!readError||!threadReady
     const reason=blocked()
@@ -3254,6 +3269,128 @@ const dispatch = (() => {
       if(!auto())action('使用临时工作区',()=>change('project',''))
     }
   }
+  // A final answer can omit earlier, visible messages from the same task.
+  // Recover them from the filtered task endpoint, never from another chat.
+  const askedUser=tool=>/^(AskUserQuestion|request_user_input|requestUserInput)$/i.test(tool)
+  const mentionsEarlier=text=>/上面|上文|如上|上述|见前文|see above/i.test(text||'')
+  function earlierReplies(events,final){
+    const parts=[]
+    final=final.trim()
+    let text='',last=-1
+    function flush(question,end=false){
+      let body=text.trim()
+      // Some adapters stream the closing answer without a tool boundary.
+      if(end&&final&&body.endsWith(final))body=body.slice(0,-final.length).trimEnd()
+      text=''
+      if(body&&!final.includes(body))parts.push({body,question})
+    }
+    for(const e of events){
+      if(!Number.isSafeInteger(e.seq)||e.seq<=last)continue
+      last=e.seq
+      if(e.details_hidden)continue
+      if(e.type==='text'&&typeof e.content==='string')text+=e.content
+      else if(e.type==='tool_use'||e.type==='tool_result')flush(e.type==='tool_use'&&askedUser(e.tool))
+    }
+    flush(false,true)
+    return parts
+  }
+  function turnHistory(m,i){
+    if(m.role!=='assistant'||!m.task_id||m.failure_reason)return ''
+    return '<details class="turnHistory" data-history-row="'+i+'"><summary>查看本轮前文</summary><div class="bubble"></div></details>'
+  }
+  function loadTurnHistory(pane,rows,prior){
+    let prefetch=3
+    for(const box of Array.from(pane.querySelectorAll?.('.turnHistory')||[]).reverse()){
+      const m=rows[Number(box.dataset.historyRow)],id=m.task_id
+      const old=prior.get(id)
+      if(old&&old.finalText===m.content){box.replaceWith(old);continue}
+      box.finalText=m.content
+      box.dataset.task=id
+      const summary=box.querySelector('summary'),body=box.querySelector('.bubble')
+      let loading=false,loaded=false
+      async function load(auto){
+        if(loading||loaded)return
+        loading=true
+        body.textContent='正在读取本轮前文…'
+        try{
+          const data=await call('/tasks/'+encodeURIComponent(id)+'/messages')
+          if(!box.isConnected)return
+          if(!Array.isArray(data?.events))throw Error()
+          const parts=earlierReplies(data.events,m.content||'')
+          if(!parts.length){
+            loaded=true
+            if(auto&&!box.open)box.hidden=true
+            else body.textContent='没有其他可显示的正文。'
+            return
+          }
+          const render=window.fleetRich?.render||esc
+          const reports=parts.filter(p=>p.question)
+          // A report may precede a regular tool instead of a question.
+          // Keep routine progress collapsed, even when the agent refers back.
+          const referenced=mentionsEarlier(m.content)&&parts.some(p=>/^(?:#{1,6} |\|.+\|[ \t]*\n\|[-: |]+\||```)/m.test(p.body))
+          const earlier=parts.filter(p=>!p.question)
+          const text=list=>list.map(p=>p.body).join('\n\n')
+          box.previousText=text(reports.length?reports:parts)
+          summary.textContent=reports.length?'提问前的完整回复':'本轮前文'
+          if(reports.length){
+            body.innerHTML=render(text(reports))+(earlier.length?
+              '<details class="referenceList"><summary>查看其他过程说明</summary>'+render(text(earlier))+'</details>':'')
+          }else body.innerHTML=render(text(earlier))
+          loaded=true
+          if(auto&&(reports.length||referenced))box.open=true
+          if(box.open)window.fleetRich?.draw(body)
+        }catch{
+          body.textContent='读取失败，收起后可重新展开重试。'
+        }finally{loading=false}
+      }
+      box.ontoggle=()=>{
+        if(!box.open)return
+        if(!loaded)load(false)
+        else window.fleetRich?.draw(body)
+      }
+      // Don't fetch an entire conversation's transcripts when opening it.
+      if(streams.get(id)?.tools.some(askedUser))load(true)
+      else if(prefetch>0&&mentionsEarlier(m.content)){prefetch--;load(true)}
+    }
+  }
+  // Only follow an exact holder from the daemon. UUIDv7 prefixes collide
+  // for tasks started within the same minute. Never use paths as labels.
+  function directoryHolder(t){
+    if(t.status!=='waiting_local_directory')return
+    const m=/^fleet-wait-v1 ([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})(?: ([a-z0-9_-]{1,48}))?$/i.exec(t.wait_reason||'')
+    if(m&&m[1]!==t.task_id)return {id:m[1],label:m[2]||'任务 '+m[1].slice(-8)}
+    const old=/\(held by task ([a-f0-9]{8})\)$/i.exec(t.wait_reason||'')
+    return {label:old?'任务 '+old[1]:'其他任务'}
+  }
+  function waitInfo(b){
+    if(!b)return ''
+    const progress=b.error?'暂时无法同步进度':!b.id?'':b.tools?
+      '已返回 '+Math.min(b.done,b.tools)+' / '+b.tools+' 次工具调用'+(b.done<b.tools&&b.tool?' · 正在调用 '+b.tool:''):
+      b.output?'正在输出回复':'等待进度更新'
+    return b.label+' 正在使用此目录'+(progress?' · '+progress:'')
+  }
+  async function readHolder(b,valid,paint){
+    if(!b.id||b.loading||Date.now()<b.next)return
+    b.loading=true
+    try{
+      const data=await call('/tasks/'+b.id+'/messages'+(b.last<0?'':'?since='+b.last))
+      if(!valid())return
+      if(!Array.isArray(data?.events)||!Number.isInteger(data.last))throw Error()
+      for(const e of data.events){
+        if(e.seq<=b.last)continue
+        if(e.type==='tool_use'){b.tools++;b.tool=String(e.tool||'').slice(0,48)}
+        if(e.type==='tool_result')b.done++
+        if(e.type==='text')b.output=true
+      }
+      b.last=Math.max(b.last,data.last)
+      b.error=false
+    }catch{b.error=true}
+    finally{
+      b.loading=false
+      b.next=Date.now()+(b.error?10000:2000)
+      if(valid()){paint();renderContext()}
+    }
+  }
   const streams=new Map()
   function progress(pane,tasks,epoch,follow){
     const ids=new Set(tasks.map(t=>t.task_id))
@@ -3263,6 +3400,11 @@ const dispatch = (() => {
       const id=t.task_id
       const stream=streams.get(id)||{last:-1,start:Date.parse(t.created_at)||Date.now(),tools:[],done:0,text:''}
       streams.set(id,stream)
+      const holder=directoryHolder(t)
+      if(!holder)delete stream.blocker
+      else if(stream.blocker?.id!==holder.id||stream.blocker?.label!==holder.label)
+        stream.blocker={...holder,last:-1,tools:0,done:0,next:0}
+      const blocker=stream.blocker
       let box=stream.box
       if(!box||box.parentNode!==pane){
         box=stream.box=document.createElement('section')
@@ -3275,15 +3417,19 @@ const dispatch = (() => {
         const time=Math.max(0,Math.floor((Date.now()-stream.start)/1000))
         const count=stream.tools.length
         const open=box.querySelector('details')?.open
-        const info=stream.error?'进度同步中断，正在重试':!count&&!stream.text?'等待设备返回消息':''
+        const info=blocker?waitInfo(blocker)+'。目录空闲后自动继续，无需重发。':stream.error?'进度同步中断，正在重试':!count&&!stream.text?'等待设备返回消息':''
         box.innerHTML='<div class="by"><img src="/logo.svg" alt="">'+esc(labelFor(t.source))+'<small>'+stage+' · 提交后 '+time+' 秒</small></div>'+
           (count?'<details'+(open?' open':'')+'><summary>工具调用 '+count+' 次 · 已返回 '+Math.min(count,stream.done)+' 次</summary>'+stream.tools.map(name=>'<div>'+esc(name)+'</div>').join('')+'</details>':'')+
-          (info?'<small>'+info+'</small>':'')+(stream.text?'<div class="bubble liveText">'+esc(stream.text)+'</div>':'')
+          (info?'<small>'+esc(info)+'</small>':'')+(stream.text?'<div class="bubble liveText">'+esc(stream.text)+'</div>':'')
         if(tail)pane.scrollTop=pane.scrollHeight
       }
       paint()
       if(follow)pane.scrollTop=pane.scrollHeight
-      if(stream.loading||['queued','waiting_local_directory'].includes(t.status))continue
+      if(blocker){
+        readHolder(blocker,()=>epoch===turn&&streams.get(id)?.blocker===blocker,paint)
+        continue
+      }
+      if(stream.loading||t.status==='queued')continue
       stream.loading=true
       call('/tasks/'+encodeURIComponent(id)+'/messages'+(stream.last<0?'':'?since='+stream.last)).then(data=>{
         if(epoch!==turn||streams.get(id)!==stream)return
@@ -3320,15 +3466,17 @@ const dispatch = (() => {
         // Preserve loaded and in-flight previews when a new message arrives.
         const prior=new Map(Array.from(pane.querySelectorAll?.('[data-photo]')||[])
           .filter(btn=>btn.disabled||btn.querySelector('img')).map(btn=>[btn.dataset.photo,btn]))
+        const priorHistory=new Map(Array.from(pane.querySelectorAll?.('.turnHistory')||[]).map(box=>[box.dataset.task,box]))
         pane.innerHTML=rows.map((m,i)=>'<article class="'+(m.role==='user'?'mine':'reply')+'">'+
           (m.role==='user'?'':'<div class="by"><img alt="" src="/logo.svg">'+esc(labelFor(m.source,m.level))+'</div>')+
           '<div class="bubble">'+(m.role!=='user'&&window.fleetRich?window.fleetRich.render:esc)(m.content|| (m.failure_reason?'任务未完成':'（无文本回复）'))+'</div>'+
-          historyFiles(m.attachments,m.source)+
+          turnHistory(m,i)+historyFiles(m.attachments,m.source)+
           (m.locationInfo?'<details class="referenceList"><summary>本轮设备与服务位置</summary><pre>'+esc(m.locationInfo)+'</pre></details>':'')+
           (m.knowledge?'<details class="referenceList"><summary>本条引用的项目知识</summary><pre>'+esc(m.knowledge)+'</pre></details>':'')+
           (m.references?'<details class="referenceList"><summary>随本条发送的项目资料</summary><pre>'+esc(m.references)+'</pre></details>':'')+
           (m.failure_reason?'<small class="warning">执行失败 · '+esc(m.failure_reason).slice(0,300)+'</small>':'')+
           '<div class="meta">'+(m.role==='user'?'发往 '+esc(labelFor(m.source,m.level))+' · ':'')+esc(date(m.created_at))+(decisionContext(m)?'<button data-decision="'+i+'">整理决策</button>':'')+'<button aria-label="复制消息" data-copy="'+i+'">'+icon('copy')+'</button></div></article>').join('')||'<div class="chatEmpty"><img src="/logo.svg" alt=""><b>'+esc(projectName({project_id:projectID}))+'</b><small>'+esc([selected&&host(selected),selected&&tool(selected),model||'默认模型'].filter(Boolean).join(' · '))+'</small><p>发送第一条消息，在当前执行环境开始协作</p></div>'
+        loadTurnHistory(pane,rows,priorHistory)
         loadImages(pane,prior)
         window.fleetRich?.draw(pane)
         if(bottom||initial)pane.scrollTop=pane.scrollHeight
@@ -3429,6 +3577,13 @@ const dispatch = (() => {
       if(!chosen||!confirming||!auto()||plan?.id!==chosen.id||promptText()!==content)return
       selected=chosen
       if(projectWarning()||!live(selected)){resetRoute();controls();return}
+    }
+    const dirMode=content.match(modePrefix)
+    if(dirMode){
+      if(!content.slice(dirMode[0].length).trim())return toast('请在命令后输入任务')
+      if(steer)return toast('执行方式只能用于新一轮，请选择排队')
+      if(!supportsDirectory(selected)||isProduct(selected))return toast('请先选择支持此模式的项目执行设备')
+      if(dirMode[1]==='ask'&&!canAsk(selected))return toast('只读提问需要支持只读沙箱的 Codex')
     }
     const kbKey=knowledgeKey(),kbSelection=knowledgeDrafts.get(kbKey),kbProject=projectID
     const epoch=++turn,original=current,sourceDraft=draftKey(),box=$('#prompt')
@@ -3616,7 +3771,9 @@ const dispatch = (() => {
     if(btn.hasAttribute('data-reload'))location.reload()
     if(btn.hasAttribute('data-decision'))reviewDecision(timeline[Number(btn.dataset.decision)])
     if(btn.hasAttribute('data-copy')){
-      try{await navigator.clipboard.writeText(timeline[Number(btn.dataset.copy)]?.content||btn.closest('article').querySelector('.bubble').textContent);toast('已复制')}catch{toast('请手动复制')}
+      const article=btn.closest('article'),history=article.querySelector('.turnHistory[open]')
+      const final=timeline[Number(btn.dataset.copy)]?.content||article.querySelector('.bubble').textContent
+      try{await navigator.clipboard.writeText(history?.previousText?history.previousText+'\n\n'+final:final);toast('已复制')}catch{toast('请手动复制')}
     }
   })
   // Keep document bodies and search results in the mounted reader only.

@@ -79,7 +79,7 @@ with tempfile.TemporaryDirectory() as tmp:
     lock = (source/'local_directory.go').read_text()
     token = 'func localDirectoryLockExempt(task Task) bool {\n\treturn task.ChatSessionID != ""'
     if lock.count(token)!=1: raise SystemExit('Unexpected path mutex code')
-    overlay('local_directory.go',lock.replace(token,token+' && task.WorkspaceSlug != "easyfleet"'))
+    overlay('local_directory.go',lock.replace(token,token+' && (task.WorkspaceSlug != "easyfleet" || task.fleetReadOnly)'))
     overlay('fleet_lock_test.go', """package daemon
 import "testing"
 func TestFleetChatLock(t *testing.T) {
@@ -114,7 +114,7 @@ func TestFleetChatLock(t *testing.T) {
     body = Path(client).read_text()
     caps = 'func daemonCommonCapabilities() []string {\n\treturn []string{'
     if body.count(caps)!=1: raise SystemExit('Unexpected daemon capabilities')
-    overlay('client.go', body.replace(caps, caps+'\n "easyfleet-chat-effort-v1",'))
+    overlay('client.go', body.replace(caps, caps+'\n "easyfleet-chat-effort-v1","easyfleet-directory-v1",'))
     # Deliver original images directly to supported runtimes, including on resume.
     def patch(name, edits, package=source):
         body = (package/name).read_text()
@@ -125,16 +125,40 @@ func TestFleetChatLock(t *testing.T) {
         if package!=source:
             replacements[str(package/name)] = replacements.pop(str(source/name))
     templates=Path(__file__).parent/'multica'
-    for name in ('images.go','images_test.go','thinking.go','thinking_test.go','recovery.go','recovery_test.go','magpie.go','magpie_test.go'):
+    for name in ('schedule.go','schedule_test.go','images.go','images_test.go','thinking.go','thinking_test.go','recovery.go','recovery_test.go','magpie.go','magpie_test.go'):
         overlay('fleet_'+name,(templates/(name+'.tmpl')).read_text())
     start='prompt, skillInvocation := buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)'
     opts='execOpts := agent.ExecOptions{'
     selection='selection := resolveTaskModelSelection(ctx, provider,'
     fresh='freshPrompt, freshSkills := buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)'
     annotate='errMsg = annotateCodexRetiredCompaction(errMsg, provider)'
+    patch('types.go',[('type Task struct {','type Task struct {\n fleetReadOnly bool')])
+    park='if waitErr := d.client.MarkTaskWaitingLocalDirectory(ctx, task.ID, reason); waitErr != nil {'
+    # Both the regular and the snapshot lock may be contended.
+    if (source/'daemon.go').read_text().count(park)!=2: raise SystemExit('Unexpected wait paths')
     patch('daemon.go',[
+        ('d.beginActiveTaskSummary(task, provider)', '''task = fleetPlan(task,provider,d.cfg.DaemonID)
+        d.beginActiveTaskSummary(task, provider)'''),
+        ('taskLog.Info("local_directory: waiting on path mutex", "holder", holder)',
+         'reason=d.fleetWaitReason(task,holder,reason)\n taskLog.Info("local_directory: waiting on path mutex", "holder", holder)'),
+        ('reason := fmt.Sprintf("local_directory %s", localAssignment.AbsPath)','reason := localAssignment.DisplayName()'),
+        ('taskLog.Info("local_directory: worktree snapshot waiting for holder",',
+         'reason=d.fleetWaitReason(task,holder,reason)\n taskLog.Info("local_directory: worktree snapshot waiting for holder",'),
+        ('prepParams.LocalWorkDir = localAssignment.AbsPath','''prepParams.LocalWorkDir = localAssignment.AbsPath
+        if task.fleetReadOnly {
+          dir,cleanup,readErr:=fleetReadDir()
+          if readErr!=nil{return TaskResult{},readErr}
+          defer cleanup()
+          prepParams.LocalWorkDir=dir
+        }'''),
+        ('if supplementSupported {\n\t\ttaskCapabilities', 'if supplementSupported && !task.fleetReadOnly {\n\t\ttaskCapabilities'),
+        ('stopPrepareLease := d.startTaskPrepareLeaseExtender(prepareCtx, task, taskLog)', '''if strings.HasPrefix(fleetRequest(task),"/ask ") && (!task.fleetReadOnly || usesCustomProfileCommand) {
+          return TaskResult{},fmt.Errorf("只读提问需要内置 Codex")
+        }
+        if task.fleetReadOnly && usesCustomProfileCommand {return TaskResult{},fmt.Errorf("自定义命令无法保证只读执行")}
+        stopPrepareLease := d.startTaskPrepareLeaseExtender(prepareCtx, task, taskLog)'''),
         (annotate,annotate+'\n errMsg = fleetMagpieFailure(task, provider, execOpts.Model, result.SessionID, fleetTurnStart, errMsg)'),
-        (fresh,fresh+'\n freshPrompt += fleetRecovery(ctx,task,agentEnv)'),
+        (fresh,fresh+'\n freshPrompt += fleetRecovery(ctx,task,agentEnv)+fleetBrief(task,localAssignment)'),
         (selection,'thinkingLevel = fleetThinkingLevel(task, provider, thinkingLevel)\n'+selection),
         (start,'''imageProvider:=provider
         if usesCustomProfileCommand && (provider=="pi" || provider=="claude") {
@@ -146,19 +170,21 @@ func TestFleetChatLock(t *testing.T) {
         fleetImages, imageErr := d.client.fleetImages(ctx, &task, imageProvider, taskTempDir)
         if imageErr!=nil {return TaskResult{},imageErr}
         '''+start),
-        (opts,'prompt += fleetRecovery(ctx,task,agentEnv)\n fleetTurnStart := time.Now()\n'+opts+'\nFleetImages: fleetImages,'),
+        (opts,'prompt += fleetRecovery(ctx,task,agentEnv)+fleetBrief(task,localAssignment)\n fleetTurnStart := time.Now()\n'+opts+'\nFleetImages: fleetImages, FleetReadOnly: task.fleetReadOnly,'),
     ])
     agent=server/'pkg/agent'
     field='type ExecOptions struct {'
-    patch('agent.go',[(field,field+'\n FleetImages []string')],agent)
+    patch('agent.go',[(field,field+'\n FleetImages []string\n FleetReadOnly bool')],agent)
     marker='turnParams := map[string]any{'
     turn='codexTurnInput(turnPrompt, opts.ResumeExpected, resumed, opts.ResumeContinuityNotice)'
-    patch('codex.go',[(turn,'fleetInput'),(marker,'fleetInput := '+turn+'''
+    patch('codex.go',[(turn,'fleetInput'),
+        ('applyCodexReasoningEffort(turnParams, opts.ThinkingLevel)', '''fleetReadPolicy(turnParams,opts)
+        applyCodexReasoningEffort(turnParams, opts.ThinkingLevel)'''),(marker,'fleetInput := '+turn+'''
         for _, path := range opts.FleetImages {
             fleetInput = append(fleetInput,map[string]any{"type":"localImage","path":path})
         }
         '''+marker)],agent)
-    for name in ('agent_images.go','agent_images_test.go','agent_effort_test.go'):
+    for name in ('agent_read.go','agent_read_test.go','agent_images.go','agent_images_test.go','agent_effort_test.go'):
         overlay(name,(templates/(name+'.tmpl')).read_text())
         replacements[str(agent/name)] = replacements.pop(str(source/name))
     patch('claude.go',[('writeClaudeInput(proc.inputWriter, turn.commandUUID, blocks...)',
@@ -174,9 +200,9 @@ func TestFleetChatLock(t *testing.T) {
     manifest.write_text(json.dumps({'Replace':replacements}))
     def run(*args):
         subprocess.run(args,cwd=server,check=True)
-    run('go','test','-overlay',manifest,'-run','TestFleet|Test.*LocalDirectoryLock|Test.*APITransport','./internal/daemon','./internal/cli','./pkg/agent')
+    run('go','test','-overlay',manifest,'-run','TestFleet|Test.*LocalDirectoryLock|TestLocalPathLocker|TestIssueTasksStillSerialise|Test.*APITransport','./internal/daemon','./internal/cli','./pkg/agent')
     # The idle reload watcher compares main.version, not the commit or file hash.
-    flags = '-s -w -X main.version=0.15.1+fleet.routing.1 -X main.commit='+revision[:9]+'-fleet -X main.buildCommit='+revision
+    flags = '-s -w -X main.version=0.15.1+fleet.directory.1 -X main.commit='+revision[:9]+'-fleet -X main.buildCommit='+revision
     import os
     env=dict(os.environ)
     if env.get('FLEET_TARGET_LINUX')=='1':env.update(GOOS='linux',GOARCH='amd64',CGO_ENABLED='0')

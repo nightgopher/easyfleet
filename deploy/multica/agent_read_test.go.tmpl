@@ -1,0 +1,16 @@
+package agent
+
+import "testing"
+
+func TestFleetReadPolicy(t *testing.T) {
+	p := map[string]any{}
+	fleetReadPolicy(p, ExecOptions{})
+	if len(p) != 0 {
+		t.Fatal(p)
+	}
+	fleetReadPolicy(p, ExecOptions{FleetReadOnly: true, ResumeSessionID: "previous"})
+	sb := p["sandboxPolicy"].(map[string]any)
+	if sb["type"] != "readOnly" || sb["networkAccess"] != false || p["approvalPolicy"] != "never" {
+		t.Fatal(p)
+	}
+}

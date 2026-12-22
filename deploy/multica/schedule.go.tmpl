@@ -1,0 +1,130 @@
+package daemon
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+)
+
+// Only classify the current request, never the transcript, citations or environment footer.
+var fleetReadHint = regexp.MustCompile(`^只读(?:查看|检查|列出|分析|总结|说明|查询|提问|排查|了解|[ ：，])`)
+var fleetJob = regexp.MustCompile(`(?i)^(?:请|帮我|请帮我|麻烦|完成|开始|执行|进行|重新|继续|正式|自动|检查并|please\s+)*(?:发布|下载|验收|release\b|download\b|acceptance test\b)|^(?:完成|执行|进行|继续|开始|进行一次)?[a-z0-9_ ./+-]{1,70}(?:正式发布|发布并核验|下载并校验|交付验收|回归验收|版本验收|发布|验收)`)
+var fleetJobQuestion = regexp.MustCompile(`[?？]|^(?:怎么|如何|解释|为什么|能否|是否|不要|取消|停止)|(?:发布|下载|验收)(?:按钮|页面|功能|逻辑|流程|失败|接口|地址|配置|文档|规范|模块|组件|问题)`)
+
+func fleetRequest(task Task) string {
+	if task.WorkspaceSlug != "easyfleet" || task.IsLeaderTask || task.ChatChannelType != "" {
+		return ""
+	}
+	if task.ChatSessionID != "" {
+		message := task.ChatMessage
+		if task.ChatSkillMessage != nil {
+			message = *task.ChatSkillMessage
+		}
+		text, _, _ := strings.Cut(message, "\n\n---\n")
+		return strings.TrimSpace(text)
+	}
+	if task.IssueID != "" {
+		return strings.TrimSpace(task.ThreadName)
+	}
+	return ""
+}
+
+func fleetReadRequest(task Task) bool {
+	if task.ChatSessionID == "" || task.IssueID != "" {
+		return false
+	}
+	text := fleetRequest(task)
+	return strings.HasPrefix(text, "/ask ") || fleetReadHint.MatchString(text)
+}
+
+func fleetInGit(path string) bool {
+	for dir := path; ; dir = filepath.Dir(dir) {
+		if _, err := os.Stat(filepath.Join(dir, ".git")); err == nil {
+			return true
+		}
+		if filepath.Dir(dir) == dir {
+			return false
+		}
+	}
+}
+
+// Decide once before lock acquisition. A later filesystem or message change
+// (e.g. a vanished .git) must never turn a lock-free job into an in-place writer.
+// Copy the resource and keep all extra metadata; project bindings are unchanged.
+func fleetPlan(task Task, provider, daemonID string) Task {
+	text := fleetRequest(task)
+	if text == "" {
+		return task
+	}
+	task.fleetReadOnly = provider == "codex" && fleetReadRequest(task)
+	if task.fleetReadOnly {
+		return task
+	}
+	explicit := strings.HasPrefix(text, "/isolated ")
+	if !explicit && (!fleetJob.MatchString(text) || fleetJobQuestion.MatchString(text)) {
+		return task
+	}
+	a, err := localDirectoryAssignmentForTask(task, daemonID)
+	if err != nil || a == nil || a.ValidateExecutionMode() != nil || a.UsesWorktree() || (!explicit && !fleetInGit(a.RealPath)) {
+		return task
+	}
+	for i, r := range task.ProjectResources {
+		if r.ResourceType != localDirectoryResourceType {
+			continue
+		}
+		var ref map[string]json.RawMessage
+		var owner string
+		if json.Unmarshal(r.ResourceRef, &ref) != nil || json.Unmarshal(ref["daemon_id"], &owner) != nil || owner != daemonID {
+			continue
+		}
+		ref["execution_mode"] = json.RawMessage(`"worktree"`)
+		updated, err := json.Marshal(ref)
+		if err != nil {
+			return task
+		}
+		task.ProjectResources = append([]ProjectResourceData(nil), task.ProjectResources...)
+		task.ProjectResources[i].ResourceRef = updated
+		break
+	}
+	return task
+}
+
+func (d *Daemon) fleetWaitReason(task Task, holder, fallback string) string {
+	if task.WorkspaceSlug != "easyfleet" || holder == "" {
+		return fallback
+	}
+	d.taskSummariesMu.Lock()
+	h, ok := d.activeTaskSummaries[holder]
+	d.taskSummariesMu.Unlock()
+	if !ok || h.WorkspaceSlug != task.WorkspaceSlug {
+		return "local_directory"
+	}
+	// Never put paths, titles, prompts or tool arguments in the reason. A full
+	// UUID avoids ambiguous UUIDv7 prefixes. The API authorizes progress separately.
+	return strings.TrimSpace(fmt.Sprintf("fleet-wait-v1 %s %s", holder, h.IssueIdentifier))
+}
+
+// A parallel turn must not install or clean up runtime files in a writer's checkout.
+func fleetReadDir() (string, func(), error) {
+	dir, err := os.MkdirTemp("", "easyfleet-read-")
+	if err != nil {
+		return "", nil, err
+	}
+	return dir, func() { _ = os.RemoveAll(dir) }, nil
+}
+func fleetBrief(task Task, a *localDirectoryAssignment) string {
+	if task.fleetReadOnly {
+		dir := ""
+		if a != nil {
+			dir = fmt.Sprintf(" 项目源目录为 %q，请用绝对路径查看，注意文件可能正在变动。", a.RealPath)
+		}
+		return "\n本轮只读提问。禁止修改文件、调用有副作用的工具、外部服务或委派写入。" + dir
+	}
+	if a.UsesWorktree() && task.WorkspaceSlug == "easyfleet" {
+		return "\n本轮使用独立工作树。只在当前工作树或本任务临时目录内处理文件，不回到原目录写入。"
+	}
+	return ""
+}

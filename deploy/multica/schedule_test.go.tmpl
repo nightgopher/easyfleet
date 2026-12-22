@@ -1,0 +1,94 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestFleetScheduling(t *testing.T) {
+	dir := t.TempDir()
+	if err := exec.Command("git", "-C", dir, "init", "-q").Run(); err != nil {
+		t.Fatal(err)
+	}
+	ref, _ := json.Marshal(localDirectoryRef{LocalPath: dir, DaemonID: "mac"})
+	task := Task{WorkspaceSlug: "easyfleet", IssueID: "issue", ThreadName: "完成 Example v0.66.0 正式发布并核验下载资产", ProjectResources: []ProjectResourceData{{ResourceType: localDirectoryResourceType, ResourceRef: ref}}}
+	resolve := func() *localDirectoryAssignment {
+		a, e := localDirectoryAssignmentForTask(fleetPlan(task, "codex", "mac"), "mac")
+		if e != nil || a == nil {
+			t.Fatal(a, e)
+		}
+		return a
+	}
+	if !resolve().UsesWorktree() {
+		t.Fatal("release must be isolated")
+	}
+	if string(task.ProjectResources[0].ResourceRef) != string(ref) {
+		t.Fatal("binding mutated")
+	}
+	task.WorkspaceSlug = "other"
+	if resolve().UsesWorktree() {
+		t.Fatal("other workspace affected")
+	}
+	task.WorkspaceSlug = "easyfleet"
+	task.IssueID = ""
+	task.ChatSessionID = "session"
+	for text, wt := range map[string]bool{"下载并校验安装包": true, "验收新版本": true, "发布 v1.0": true, "/isolated custom": true, "如何发布？": false, "修复下载按钮": false, "优化页面\n\n---\n下载并校验": false, "/ask 发布失败了吗？": false, "修复配置": false} {
+		task.ChatMessage = text
+		if resolve().UsesWorktree() != wt {
+			t.Errorf("wrong mode %s", text)
+		}
+	}
+	task.ChatMessage = "/ask 项目结构是什么？"
+	task = fleetPlan(task, "codex", "mac")
+	if !localDirectoryLockExempt(task) || !strings.Contains(fleetBrief(task, resolve()), dir) {
+		t.Fatal("read path")
+	}
+	d := NewLocalPathLocker()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	release, e := d.Acquire(ctx, resolve().RealPath, "writer", nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer release()
+	dm := &Daemon{localPathLocks: d}
+	dm.cfg.DaemonID = "mac"
+	if r, abort := dm.acquireLocalDirectoryLockIfNeeded(ctx, task, slog.Default(), nil); abort || r != nil {
+		t.Fatal("read blocked")
+	}
+	tmp, clean, e := fleetReadDir()
+	if e != nil {
+		t.Fatal(e)
+	}
+	if tmp == dir {
+		t.Fatal(tmp)
+	}
+	clean()
+	if _, e := os.Stat(filepath.Join(tmp, ".")); !os.IsNotExist(e) {
+		t.Fatal(e)
+	}
+	task = fleetPlan(task, "claude", "mac")
+	if localDirectoryLockExempt(task) {
+		t.Fatal("unsupported providers must lock")
+	}
+}
+
+func TestFleetBlocker(t *testing.T) {
+	d := &Daemon{}
+	h := Task{ID: "01234567-4567-7980-9090-0123456789ab", IssueID: "issue", IssueIdentifier: "EASY-15", WorkspaceSlug: "easyfleet", ThreadName: "private"}
+	d.beginActiveTaskSummary(h, "codex")
+	if got := d.fleetWaitReason(h, h.ID, "fallback"); got != "fleet-wait-v1 "+h.ID+" EASY-15" {
+		t.Fatal(got)
+	}
+	h.WorkspaceSlug = "other"
+	if got := d.fleetWaitReason(h, h.ID, "fallback"); got != "fallback" {
+		t.Fatal(got)
+	}
+}
