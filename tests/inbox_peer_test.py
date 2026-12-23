@@ -31,9 +31,54 @@ class TestRelay(unittest.TestCase):
         thread.join(2)
         self.assertEqual(answers,[response])
 
+    def test_pi_owner_online_capability_and_scoped_source(self):
+        b=self.bridge
+        with self.assertRaises(ConnectionError):
+            b.expert('owner','m',{})
+        self.assertIn('error',b.handle('owner',dict(action='expert-pi')))
+        b.alive=b.pi_seen=time.monotonic()
+        with self.assertRaises(ConnectionError):
+            b.expert('other','m',{})
+        responses=[]
+        fetch=Mock(return_value='note')
+        t=threading.Thread(target=lambda:responses.append(b.expert('owner','m',{},['meter_rules'],fetch)))
+        t.start()
+        job=b.rpc(dict(op='poll',expert='alice-pi-v1'))
+        self.assertEqual(job['request']['runtime'],'alice-pi')
+        def read(name):
+            return b.rpc(dict(op='expert-source',job=job['job'],name=name))
+        with self.assertRaises(ValueError):
+            read('meter_feedback')
+        self.assertEqual(read('meter_rules'),'note')
+        with self.assertRaises(ValueError):
+            read('meter_rules')
+        b.rpc(dict(op='result',job=job['job'],response=dict(runtime='alice-pi',model='m',
+            used=['meter_rules'],answer='done')))
+        t.join(2)
+        self.assertEqual(responses,[('done',{'meter_rules':'note'})])
+        with self.assertRaises(ValueError):
+            read('meter_rules')
+        fetch.assert_called_once()
+        b.pi_seen-=40
+        self.assertFalse(b.pi_online())
+
     def approve(self):
         self.forward(dict(action='inbox-list'),dict(items=[self.item]))
         self.forward(dict(action='inbox-confirm',id='draft-a',token='token-a',text='收到'),dict(items=[]))
+
+    def test_owner_dm_lease_expires_and_pause_invalidates_inflight_list(self):
+        self.assertFalse(self.bridge.dm_enabled())
+        self.forward(dict(action='inbox-list'),dict(enabled=True,items=[]))
+        self.assertTrue(self.bridge.dm_enabled())
+        self.bridge.dm_enabled_until=time.monotonic()-1
+        self.assertFalse(self.bridge.dm_enabled())
+        reader=threading.Thread(target=self.bridge.handle,args=('owner',dict(action='inbox-list')))
+        reader.start()
+        job=self.bridge.rpc(dict(op='poll'))
+        self.forward(dict(action='inbox-pause'),dict(enabled=False,items=[]))
+        self.bridge.rpc(dict(op='result',job=job['job'],response=dict(enabled=True,items=[])))
+        reader.join(2)
+        self.assertFalse(self.bridge.dm_enabled())
 
     def test_confirmation_once(self):
         self.approve()

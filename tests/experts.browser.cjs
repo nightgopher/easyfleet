@@ -19,7 +19,7 @@ const path=require('node:path')
   if(url.hostname!=='preview.test') return route.abort()
   if(!x.startsWith('/dispatch/')&&!x.startsWith('/api/'))return route.fulfill({path:path.join(__dirname,'../web',x==='/'?'index.html':x)})
   const body=req.postDataJSON()
-  let value=({'/api/status':{GeneratedAt:new Date(),Devices:[],Alerts:[]},'/api/jobs':[], '/dispatch/me':{id:'u'},'/dispatch/workspaces':[{slug:'easyfleet',id:'w'}],'/dispatch/runtimes':[{name:'Fleet Product (Mac)',id:'r',profile_id:'x',daemon_id:'mac',workspace_id:'w',owner_id:'u',provider:'pi',status:'online'}],'/dispatch/agents':[],'/dispatch/chat/sessions':[],'/dispatch/projects':{projects:[{title:'测试工程',creator_id:'u',visibility:'private',workspace_id:'w',id:'pr'}]}})[x]||{}
+  let value=({'/api/status':{GeneratedAt:new Date(),Devices:[],Alerts:[]},'/api/jobs':[], '/dispatch/me':{id:'u'},'/dispatch/workspaces':[{slug:'easyfleet',id:'w'}],'/dispatch/runtimes':[...['pi','codex','zcode','claude','antigravity'].map(provider=>({name:provider+' (Mac)',id:provider,daemon_id:'mac',workspace_id:'w',owner_id:'u',provider,status:'online'})),{name:'Fleet Product (Mac)',id:'r',profile_id:'x',daemon_id:'mac',workspace_id:'w',owner_id:'u',provider:'pi',status:'online'}],'/dispatch/agents':[],'/dispatch/chat/sessions':[],'/dispatch/projects':{projects:[{title:'测试工程',creator_id:'u',visibility:'private',workspace_id:'w',id:'pr'}]}})[x]||{}
 
   if(x==='/dispatch/product'){
     reads++
@@ -33,7 +33,7 @@ const path=require('node:path')
   }
   if(x==='/dispatch/meetings'){
     switch(body.action){
-    case 'expert-list':case 'experts': value={roles,selectiveSupported:true,models:['magpie/test']};break
+    case 'expert-list':case 'experts': value={roles,botRoles:['factory'],macPi:{role:'meter',model:'magpie/ea-easycode/glm-5.3-flash'},alicePi:{online:true,model:'magpie/ea-easycode/glm-5.3-flash'},selectiveSupported:true,models:['magpie/test']};break
     case 'expert-save': {
       const role={...body.profile,id:'custom',rev:1}
       roles.push(role);value={role,roles};break
@@ -50,6 +50,10 @@ const path=require('node:path')
  await p.waitForSelector('.expertCard')
  assert.equal(await p.locator('#nav [data-go=meetings]').count(),0)
  await p.click('#createExpert')
+ await p.selectOption('[name=runtime]','alice-pi')
+ assert.match(await p.innerText('#engineHint'),/Alice/)
+ await p.selectOption('[name=model]','magpie/ea-easycode/glm-5.3-flash')
+ await p.selectOption('[name=runtime]','mini')
  await p.fill('[name=name]','交付顾问')
  await p.fill('[name=prompt]','整理交付问题')
  await p.fill('[name=memory]','先说结论')
@@ -99,6 +103,49 @@ const path=require('node:path')
  assert.equal(await p.inputValue('[name=minutes]'),'30')
  assert.equal(await p.isChecked('[name=auto]'),false)
  assert.equal(joined,0)
+ roles.push({id:'alice',name:'设备试点',badge:'试点',runtime:'alice-pi',prompt:'讨论',meeting:false,sources:[],rev:1})
+ await p.goto('http://preview.test/#roles')
+ await p.click('[data-expert=alice]')
+ await p.waitForSelector('#expertComposer')
+ assert.match(await p.innerText('#expertChat'),/Alice · Pi/)
+ await p.fill('#expertComposer textarea','测试 Alice 只读讨论')
+ await p.click('#expertComposer .primary')
+ await p.getByText('测试 Alice 只读讨论',{exact:true}).waitFor()
+ assert.equal(refs.at(-1),'')
+ roles.push({id:'meter',name:'Meter 项目专家',badge:'计量',runtime:'mac-pi',prompt:'答疑',meeting:false,sources:[],rev:4})
+ await p.goto('http://preview.test/#roles/meter')
+ await p.waitForSelector('#expertEdit')
+ assert.equal(await p.inputValue('[name=runtime]'),'mac-pi')
+ assert.match(await p.innerText('#engineHint'),/离线时暂停/)
+ await p.goto('http://preview.test/#roles')
+ await p.click('[data-expert=meter]')
+ await p.waitForSelector('#expertComposer')
+ assert.match(await p.innerText('#expertChat'),/MacBook Pro · Pi/)
+ await p.fill('#expertComposer textarea','查询 Meter 主线')
+ await p.click('#expertComposer .primary')
+ await p.getByText('查询 Meter 主线',{exact:true}).waitFor()
+ assert.equal(refs.at(-1),'')
+ roles.push({id:'factory',name:'技能市场执行专家',badge:'执行',runtime:'factory-mac',model:'magpie/zcode/GLM-5.3-Flash',prompt:'评测',meeting:false,sources:[],rev:1})
+ await p.goto('http://preview.test/#roles/factory')
+ await p.waitForSelector('#expertEdit')
+ assert.equal(await p.inputValue('[name=runtime]'),'factory-mac')
+ assert(await p.isDisabled('[name=model]'))
+ assert.match(await p.innerText('#engineHint'),/ZCode/)
+ for(const provider of ['pi','codex','zcode','claude','antigravity']){
+   await p.selectOption('[name=runtime]',provider)
+   assert.equal(await p.inputValue('[name=runtime]'),provider)
+   assert(await p.isEnabled('[name=model]'))
+   assert.match(await p.innerText('#engineHint'),/飞书私聊/)
+ }
+ assert.equal(await p.getAttribute('[name=runtime] option[value=mini]','disabled'),'')
+ await p.goto('http://preview.test/#roles')
+ await p.click('[data-expert=factory]')
+ await p.waitForSelector('#expertComposer')
+ assert.match(await p.innerText('#expertChat'),/ZCode/)
+ await p.fill('#expertComposer textarea','模拟包评测')
+ await p.click('#expertComposer .primary')
+ await p.getByText('模拟包评测',{exact:true}).waitFor()
+ assert.equal(refs.at(-1),'')
  assert.deepEqual(errors,[])
  console.log('PASS experts')
  }finally{await browser.close()}

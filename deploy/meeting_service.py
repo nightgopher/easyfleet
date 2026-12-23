@@ -265,6 +265,9 @@ class Handler(BaseHTTPRequestHandler):
 
 def main():
     global inbox
+    # Capture only the classifier endpoint and key file path before cleaning the
+    # environment. Child processes (including CLI/model tools) must not inherit them.
+    router=tuple(os.environ.pop(k,'') for k in ('FLEET_ROUTER_URL','FLEET_ROUTER_KEY_FILE'))
     # Do not forward unrelated EasyAgent configuration to child processes.
     for k in list(os.environ):
         if k not in ('PATH','HOME','USER','LANG','LC_ALL','PI_CODING_AGENT_DIR','EA_API_KEY','XDG_RUNTIME_DIR'):
@@ -286,9 +289,9 @@ def main():
                 update(j,phase='join_failed')
         module = ROOT/'deploy/feishu_inbox.py'
         if (HOME/'alice.key').exists():
-            inbox = runpy.run_path(str(ROOT/'deploy/inbox_peer.py'))['serve'](HOME)
+            inbox = runpy.run_path(str(ROOT/'deploy/inbox_peer.py'))['serve'](HOME,router,model_env)
         elif module.is_file():
-            inbox = runpy.run_path(str(module))['setup'](HOME, save, model_env)
+            inbox = runpy.run_path(str(module))['setup'](HOME, save, model_env,router)
         server.serve_forever()
 
 

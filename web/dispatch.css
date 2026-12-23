@@ -460,3 +460,14 @@ dialog.quietDialog{width:min(570px,94vw);max-height:88dvh;margin:auto;padding:22
 #inboxPage .inboxLink{color:var(--accent);font-size:13px}
 #inboxPage .roleActions{flex-wrap:wrap}
 #inboxPanel small{display:block;margin:4px 0 12px;line-height:1.6}
+
+#inboxPage #workFilter{width:auto;margin:0 0 4px auto;padding:6px 10px;color:var(--sub)}
+#inboxPage .workBrief{padding:10px 14px;margin:10px 0;border:1px solid var(--line);border-radius:10px;font-size:13px}
+#inboxPage .workBrief small{display:block;margin-top:5px;line-height:1.6}
+#inboxPage .workWarning{color:var(--warn)}
+#workDocs{max-height:240px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;line-height:1.7}
+#workDocs summary{cursor:pointer;color:var(--accent)}
+@media(max-width:560px){
+  #inboxPage #workFilter{margin-left:0}
+  #memoryFields .delivery{grid-template-columns:1fr;gap:0}
+}

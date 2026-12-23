@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const vm = require('node:vm')
 
-async function setup({status=200,history=false,auto=false}={}){
+async function setup({status=200,history=false,auto=false,background=false}={}){
   const nodes = new Map()
   function $(key) {
     if (!nodes.has(key)) nodes.set(key, {buttons:[],append(b){this.buttons.push(b.textContent)},setAttribute(){},getAttribute(){},style:{},classList:{toggle(){},contains(){return false}},value:''})
@@ -31,7 +31,11 @@ async function setup({status=200,history=false,auto=false}={}){
     const path=url.split('?')[0].slice('/dispatch'.length)
     if(status!==200||fixtures.fail===path)return {ok:false,status:fixtures.fail?502:status,json:async()=>({})}
     let data=fixtures[path]
-    if(path==='/meetings'&&JSON.parse(opts.body).action==='expert-list')data={roles:[]}
+    if(path==='/meetings'&&JSON.parse(opts.body).action==='expert-list')data={roles:[],contexts:background?[{id:'x',rev:1,name:'售前专家'}]:[]}
+    else if(path==='/meetings'&&JSON.parse(opts.body).action==='expert-context'){
+      assert.deepEqual(JSON.parse(opts.body),{action:'expert-context',id:'x',rev:1})
+      data={name:'售前专家',context:'按条款整理'}
+    }
     else if(path==='/folders'&&fixtures.inspect){
       const {daemon,parts}=JSON.parse(opts.body)
       data=parts.length?{path:'/work/unit',git:fixtures.inspect[daemon]}:{names:['work']}
@@ -47,7 +51,8 @@ async function setup({status=200,history=false,auto=false}={}){
     return {ok:true,status:200,json:async()=>data}
   }
   let tick,retry
-  const context=vm.createContext({$,fetch,AbortSignal,window:{fleetApiOrigin:"https://scheduler.example",addEventListener(){}},date:String,tile:String,setTimeout(fn){retry=fn},view:{},pages:{},document:{createElement:()=>({}),cookie:'',body:{dataset:{}},addEventListener(){}},
+  if(background)$('#expertPicker').isConnected=true
+  const context=vm.createContext({$,fetch,TextEncoder,AbortSignal,window:{fleetApiOrigin:"https://scheduler.example",addEventListener(){}},date:String,tile:String,setTimeout(fn){retry=fn},view:{},pages:{},document:{createElement:()=>({}),cookie:'',body:{dataset:{}},addEventListener(){}},
     page:'agent',id:'',setInterval(fn){tick=fn},clearTimeout,online:()=>[],esc:String,icon:String,dot:String,go(){},toast:assert.fail})
   vm.runInContext(fs.readFileSync(__dirname+'/../web/dispatch.js','utf8')+';globalThis.app=dispatch',context)
   const app=context.app
@@ -249,4 +254,27 @@ test('manual discovery failure keeps only the current device catalog',async()=>{
   change('machine','two')
   await ready()
   assert.doesNotMatch($('#choices').innerHTML,/alice-only/)
+})
+
+test('business context keeps the selected execution tool and task title',async()=>{
+  for(const provider of ['codex','zcode','antigravity','pi']){
+    const {$,writes,ready,fixtures,change,tick,nodes}=await setup({background:true})
+    nodes.set('#choices :focus',null)
+    fixtures['/runtimes'][1].provider=provider
+    await tick()
+    change('machine','two')
+    await ready()
+    change('runtime','b')
+    await ready()
+    const picker=$('#expertPicker')
+    picker.value='context:x'
+    picker.onchange()
+    $('#prompt').value='核对需求'
+    $('#prompt').oninput()
+    await $('#compose').onsubmit({preventDefault(){}})
+    await ready()
+    assert.equal(writes[0][1].agent_id,'agent-b',provider)
+    assert.equal(writes[0][1].title,'核对需求')
+    assert.match(writes[1][1].content,/核对需求[\s\S]*售前专家\n按条款整理/)
+  }
 })

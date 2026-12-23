@@ -48,3 +48,37 @@ func TestMeetingGate(t *testing.T) {
 		}
 	}
 }
+
+func TestInboxProjectBindingRequiresPrivateOwner(t *testing.T) {
+	old := *directoryDaemon
+	*directoryDaemon = "mini"
+	defer func() { *directoryDaemon = old }()
+	t.Setenv("HOME", t.TempDir())
+	mc := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/dispatch/me":
+			w.Write([]byte(`{"id":"u"}`))
+		case "/dispatch/runtimes":
+			w.Write([]byte(`[{"owner_id":"u","daemon_id":"mini"}]`))
+		case "/dispatch/projects":
+			w.Write([]byte(`{"projects":[{"id":"mine","visibility":"private","creator_id":"u"},{"id":"other","visibility":"private","creator_id":"v"}]}`))
+		default:
+			t.Fatal(r.URL.Path)
+		}
+	})
+	for _, tc := range []struct {
+		body string
+		code int
+	}{
+		{`{"action":"inbox-memory","project":"other"}`, 403},
+		{`{"action":"expert-factory","project":"other"}`, 403},
+		{`{"action":"inbox-memory","project":"mine"}`, 503},
+		{`{"action":"inbox-memory","project":"other","clear":true}`, 503},
+	} {
+		w := httptest.NewRecorder()
+		meetings(w, httptest.NewRequest("POST", "/", strings.NewReader(tc.body)), mc)
+		if w.Code != tc.code {
+			t.Errorf("%s got %d", tc.body, w.Code)
+		}
+	}
+}

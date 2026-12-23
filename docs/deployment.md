@@ -132,7 +132,7 @@ multica --profile easyfleet runtime profile create --runtime-type pi --command-n
 - 浏览器从所选私有项目和设备读取最多六份预览（长文通常仅文末 2400 字），用当前问题的中文相邻字对和英文单词匹配标题与段落。每份最多一段，总计最多三段，每段最多 300 字。与长期偏好或其他命中段落相同的内容去重，手动引用同一 ID 优先。无匹配不附加，读取失败暂停发送。重要规则不要只放在按需摘录里。
 - 普通开发对话、Skill 加载、会议自动纪要和知识库全文搜索不经过这一步。没有新增后台写入，也没有向量服务依赖。回归用合成数据运行 node --test tests/expert-recall.test.cjs、node tests/experts.browser.cjs 和 python3 -m unittest discover -s tests -p 'experts_test.py'。
 
-- 在 `#roles` 新建或配置专家，在 `#agent` 选择专家。Mini 的 Pi 讨论不使用工具，续聊引用最近 20 条消息。配置和对话按用户保存在运行目录的 experts 下，备份时保留该目录。选择设备上的 Pi 或 EasyAgent 会通过 Multica 建立独立会话，沿用对应工具的执行权限。
+- 在 `#roles` 新建或配置专家，在 `#agent` 选择专家。Mini 的 Pi 讨论不使用工具，续聊引用最近 20 条消息。配置和对话按用户保存在运行目录的 experts 下，备份时保留该目录。选择原生 Agent 时，工作台通过 Multica 建立独立会话，沿用对应工具的执行权限。
 - 开启飞书参会的专家共用 easyagent 助手。粘贴邀请后需确认入会。
 
 ### 飞书消息助手
@@ -151,11 +151,40 @@ multica --profile easyfleet runtime profile create --runtime-type pi --command-n
 - 首次迁移应先用模拟材料验证，旧端停止巡检后再交接时间游标。若有待处理或结果不明的发送，先核对再切换。不要同时运行两个巡检进程。通过工作台核对 `node=alice-mbp`、两轮同步时间递增及错误账号被拒绝。Alice 需要保持供电、登录和私网连接。若回退，先卸载 Alice 的 LaunchAgent，核对最后已处理消息和发送结果，在 Mini 恢复之前的部署和网关配置，确认没有双端巡检后再开启。
 - 升级时，先确认当前模式与配置，保留两端绑定。不要将临时密钥或收件箱内容提交到仓库。测试使用 `python3 -B tests/inbox_peer_test.py`、`python3 -B tests/feishu_inbox_test.py` 和 `node tests/inbox.browser.cjs`。
 
+#### 会话记忆和业务分流
+
+- 外层网关也需允许 `/inbox.js`。若网关保留旧静态资源白名单，发布时在临时目录将 `web/inbox.js`、换行及分号、`web/dispatch.js` 依次拼成单个 `dispatch.js`，并在发布版首页移除单独的 `/inbox.js` 标签。保留源码的拆分结构。检查 HTTPS 首页引用的所有脚本和跨域桥接文件，仅检查本机套接字会漏掉外层 404。
+- Mini 可从工作台服务的环境配置中只取 `FLEET_ROUTER_URL` 和 `FLEET_ROUTER_KEY_FILE` 两行，保存到权限 0600 的 `~/.config/easyfleet/inbox-router.env`。在用户单元 `easyfleet-meetings.service.d/30-inbox.conf` 的 `[Service]` 下指定 `EnvironmentFile=%h/.config/easyfleet/inbox-router.env`，重载单元并在空闲时重启。分类器在清理子进程环境前只保留这两个设置。修改工作台路由地址或密钥路径时同步更新该文件。
+
+- Mini 和 Alice 两端都要把 `inbox_work.py`、`inbox_history.py` 与 `feishu_inbox.py` 放在同一目录。升级前先暂停并确认没有发送中的消息。先更新 Mini 的专家服务、工作台和网关，再更新 Alice。新版 Alice 使用 `brief` 取得同一会话的背景，旧 Mini 无法处理。回退也要成套进行。
+- 打开飞书消息助手，在相应来信点「关联项目与记忆」。选择自己创建的私有项目、业务方向和群内联系人。长期约定与成员职责只在当前会话生效，原有「沟通规则」仍可跨会话设置称呼和风格。切换项目会清除该会话原绑定下的成员和事实。配置随私有收件箱保存至手动删除，独立于来信的 24 小时保留期。明确核实的事实超过 24 小时停止引用，编辑其他字段不能续期。项目摘录只用于本人核对。
+- 询问进度、分工时，从原消息核验使用的最近 30 条中选取最多 6 条上文，仅供本轮拟稿。仅在明确业务词和会话绑定不足时尝试 Jev。要启用它，在 Mini 的会议服务环境配置与工作台相同的 `FLEET_ROUTER_URL` 和 `FLEET_ROUTER_KEY_FILE`。只会发送固定词表中选出的关键词。未配置、冲突、超时或置信度低于 85% 的疑难消息留待人工判断。
+- 「交付巡检」的进度询问可以读取本机可信作业生成的快照。快照放在收件箱运行目录的 `delivery/<摘要>.json`，摘要为 UTF-8 编码的 `owner + NUL + project` 的 SHA-256 小写十六进制。由同一系统用户以 0600 权限原子替换，目录权限 0700。格式见下例，`at` 为真实检查时间的 Unix 秒，示例时间不可上线使用。
+
+```json
+{"owner":"owner-id","project":"project-id","at":0,"checks":{"balance":true,"freshness":true,"isolation":false},"passed":7}
+```
+
+- 三个布尔值对应余额、更新时效、权限隔离，`passed` 为 8 条交付要求中已通过的条数。只接受 1 小时内的完整结果。缺失、过期或无效会在卡片提示，确认时再次核对变化。只消费快照，不直接连接生产数据。历史记录和飞书卡片的保留时间独立于记忆删除。
+- 业务卡片可按项目创建一对执行、验收专家。初始均使用 Mini 的默认对话模型，分别到专家中心选择不同模型。交接只预填提问，不自动发给专家或联系人。验收专家的输入可含草稿和检查结论，不带联系人备注。用 `python3 -B tests/inbox_work_test.py` 和 `node tests/inbox.browser.cjs` 做离线回归。
+
+#### 飞书工作管家
+
+- Mini 同步部署 `inbox_assistant.py` 和 `inbox_steward.py`。核对绑定账号后，在对应 bot 状态文件旁创建同名 `.steward` 配置（替换 .json，权限 0600），再重启服务。内容为 JSON 对象，允许用 aliases 数组注明 Meter 项目别名、background 字符串提供已确认的项目范围。配置不入库。没有该文件的账号保持原流程。撤销时移除开关并重启，保留私有跟进记录。
+- 仅在本人私聊使用「管家帮助」「工作简报」「我的承诺」「等谁回复」「已完成」。用「记待办 明天核对预算」登记，回复「分析 #编号」「完成 #编号」「等回复 #编号」「恢复 #编号」操作。标记不更改草稿，不代表已经回复或实际完成验收。有疑问的送达记录须在飞书核实。
+- 待确认和失败项直接读取 Alice 现有收件箱，跟随原来 24 小时保留期限。本人手动记录、主动跟进标记、已取得回执的本人账号回复中按规则识别的承诺和等待项，保存在 Mini 相同绑定的 .tasks 文件中，按最后更新保留 30 天。自动识别内容可能有误，不覆盖飞书客户端直接发出的消息，不根据来信自动判定工作完成。跟进日期按北京时间解析今天、明天等相对日期，不单独定时。
+- 每天北京时间 09 点至 10 点之间首次成功检查时，有待办才通过绑定机器人私发本人。无待办则当天跳过，服务离线错过时段不补发。按绑定和日期预留发送记录，回执不明不重试。可用「关闭晨报」「开启晨报」控制。暂停助手同时停止主动简报。
+- 本人私聊可在对应账号的 .steward 配置中显式设置 `jevFollowups` 为 true，空闲时重启 Mini 专家服务生效。默认关闭。最近十分钟单个专家回答后的模糊追问才走 Jev 上下文分类。允许传当前本人短文本（最多 80 字）和固定的专家、主题、资料类型。历史问答、来信、草稿、附件和文档正文不传入分类器。跳过引用、富文本、疑似敏感内容和明确的命令。多人会诊和任务卡不建立追问上下文。
+- Jev 只能判断延续、追溯来源、切换话题或澄清。超时 1.2 秒、置信度低于 85% 或输出异常时先澄清。模型无法指定新专家、联系人、工具或授权操作。原有首次业务分类仍只传固定词表。回归还需运行 `python3 -B tests/meter_knowledge_test.py`。
+- 本人首次提问按规则判断专家，歧义时可复用 Jev 业务分类，只传固定词表。售前、技能及普通交付使用内置分析职责。普通专家只读，Meter 私聊可单独启用下文的 Pi 查询工具。所有专家均不能对外发信。多专家选择卡仅当前服务内存有效，最多十张，每张十分钟，仅本人原卡可选一次。按选中专家分别生成意见后汇总。测试运行 `python3 -B tests/inbox_steward_test.py`。
+
 #### 飞书本人私聊和确认卡片
 
 - Mini 的专家服务同目录放置 `deploy/inbox_assistant.py`，在 meeting-runtime 建立权限 0600 的 `owner-chat.enabled` 后重启专家服务。先检查会议及发送队列空闲。移除该标志并重启即可关闭私聊和卡片，保留工作台功能。应用需开启机器人和长连接卡片回调 `card.action.trigger`。用 `lark-cli event status --profile easyfleet-meeting` 核对消费者。不要让第二个程序抢占同一应用回调。
-- Mini 核对应用、绑定账号及机器人 open_id，通过最近会话找到本人和机器人的私聊，收到本人私聊事件立即检查，保留约 7 秒一次的轮询，重启最多补 15 分钟。只响应启用后的本人私聊。支持纯文本和富文本中的标题、文字段落、链接标签。图片、语音、文件和无法完整解析的混合消息会提示改用文字。问候、时间和待回复数量直接回答。Mini 读取 meeting-runtime 下的 `owner-timezone`（IANA 时区，默认 Asia/Shanghai），与北京时间不同时并列展示。待确认只统计 ready，结果不明单列核对。其他问题转给 Alice，使用最近 4 轮私聊和最多 12 条已收录记录的摘要。私聊历史只在内存保留，空闲超过 30 分钟后不再引用。聊天没有发送权限。卡片正文和私聊回复会出现在本人的飞书会话中，飞书的保存时间独立于本地收件箱。
+- Mini 核对应用、绑定账号及机器人 open_id，通过最近会话找到本人和机器人的私聊，收到本人私聊事件立即检查，保留约 3 秒一次的轮询，重启最多补 15 分钟。只响应启用后的本人私聊。支持纯文本和富文本中的标题、文字段落、链接标签。图片、语音、文件和无法完整解析的混合消息会提示改用文字。问候、时间和待回复数量直接回答。Mini 读取 meeting-runtime 下的 `owner-timezone`（IANA 时区，默认 Asia/Shanghai），与北京时间不同时并列展示。待确认只统计 ready，结果不明单列核对。其他问题转给 Alice，使用最近 4 轮私聊和最多 12 条已收录记录的摘要。私聊历史只在内存保留，空闲超过 30 分钟后不再引用。聊天没有发送权限。卡片正文和私聊回复会出现在本人的飞书会话中，飞书的保存时间独立于本地收件箱。
 - 长连接订阅 `im.message.receive_v1`，仅用于唤醒读取。核对原消息发送人和会话后，对两分钟内的本人私聊用机器人身份加 `Typing` 表情。需应用权限 `im:message.reactions:write_only` 或 `im:message`。收信和顺序答复独立进行，回答结束、暂停或等待超过三分钟后撤回表情，重启时清理遗留表情。表情失败不会阻断答复。
+- Mini 最多复用 5 秒内 Alice 回传的启用状态，暂停或重新启用时失效。只在核对原会话后贴表情，答复前重新检查收件箱。日志中的 owner-dm 仅记录各阶段距消息创建的毫秒数，typing 指飞书接口返回成功，并不代表客户端已经显示。
+- 如要启用本人私聊 Meter 路由，在 Mini 已核验的 bot 状态文件旁放同名 .meter 文件（将 .json 后缀替换成 .meter，权限 0600），内容为本人 Mini「Meter 项目专家」的角色 ID。移除该文件可解除绑定。每次读取该专家的职责、长期摘要和模型，模型留空时使用收件箱配置的模型。私聊只读，历史与专家中心分离，最多保留三轮、空闲十分钟失效。询问问题或进度时最多采用四条近一天、正文明确提到 Meter 的未处理来信作待核线索。没有实时巡检数据。专门的群历史、私信查询和草稿卡操作走原流程。
 - Mini 的 `bot-*.json` 只记录绑定、游标、消息标识、临时表情标识和卡片版本状态，切勿上传。确认时核验本人、卡片 ID、草稿版本和当前状态，再共用工作台的单次授权与原会话复核。原卡片更新为核验中、已发送、失败、已失效或结果不确定。结果不明禁止自动重发。卡片接收异常时到工作台核对。离线回归使用 `python3 -B tests/inbox_assistant_test.py`，仅使用模拟联系人。
 
 - 本人私聊的简短答复直接发文字，群历史、群摘要、待确认清单和较长答复使用只读飞书卡片。群历史显示本页最后四条摘录，较早记录折叠。群摘要仅为同群原消息生成跳转，待确认清单仅跳转收件箱。模型不能创建按钮，摘要卡不能确认发信。查看群历史后十分钟内可追问「那你觉得现在怎么样了啊」，询问当前进展会回到该群最新一页。发送回执不明时不重发。
@@ -377,3 +406,46 @@ journalctl --user -u easyfleet-quiet-search -n 5
 ```
 
 服务仅允许 Unix 套接字。每轮完成后等 120 秒重查，增量索引 personal-vault 标题及正文前 3600 字，长文后续部分仍可走 Quiet 全文。缓存位于 ~/.local/state/easyfleet/bge-zh-v1.sqlite，仅存标识、修改时间及向量，按敏感数据保护。换模型或分块策略时先停服务并移走旧缓存再重建。回退可执行 `systemctl --user disable --now easyfleet-quiet-search`。
+
+### 飞书私聊中的 Meter 共享资料
+
+Mini 的部署目录需同时包含 `inbox_assistant.py`、`meter_knowledge.py` 和 `meter_pi.py`。确认私聊所属用户与已接入的个人 Quiet 库所有人一致，核实其专用 `.meter` 绑定后，把同一角色 ID 写入同名 `.meter-vault` 文件（权限 0600）。移走该文件可立即停止读取。仅在会议与发送队列空闲时重启服务。Alice 无需访问 Git 或更新进程。
+
+只读取个人库 projects 下的「Meter 答疑要点」或「Meter 开发进度」Markdown。前者用于业务答疑，后者按顺序保留三个二级标题「核对时间」「已合入主线」「核对范围」，时间格式为 YYYY-MM-DD HH:mm 北京时间。改动按段书写，核对范围交代测试、发布、验收分别查到了哪一步。每篇限 1600 字，不包含外链、凭据、源码或聊天原文。只有重新核对主线后才更新时间。Quiet 同步不会自动查询 Git。
+
+进度查询直接生成私聊卡片，咨询类问题将选定资料作为只读参考。同步占用时至多等 4 秒。仍在同步、上次同步距今超过五分钟、存在冲突或资料异常时，进度查询提示不可用，通用答疑仍可用原有专家记忆。用 `python3 -B tests/meter_knowledge_test.py` 验证。
+
+### Meter 私聊 Pi 试点
+
+Mini 需同时部署 `meter_tools.ts`、`meter_pi.py`、`meter_knowledge.py`、`inbox_assistant.py`、`inbox_steward.py`、`inbox_peer.py` 和 `meeting_service.py`。已验证 Pi 0.87.1，模型固定为 `magpie/ea-easycode/glm-5.3-flash`。完成共享库绑定后，在同一私聊的 `.steward` 中将 `meterPi` 设为对应角色 ID。保留原有 `jevFollowups` 设置。服务空闲时重启生效。移除该字段并重启即可退出试点。
+
+简单进度和来源追问继续直接返回。单独咨询 Meter 时，开放式问题使用临时 Pi 会话。最多携带最近十分钟内本专家三轮问答，每轮问题和回答各限 800 字。Jev 仍只做原有分类。Pi 按需查询两份共享资料，相关问题还可查询近 24 小时内明确提到 Meter 的最多四条符合条件的收件摘要，每条最多 280 字。资料通过本轮私有连接按需提供。仅允许无参数的固定查询，各限一次，无通用文件、命令或消息操作。45 秒超时、缺少必查依据或调用越界时停止分析。回复卡显示本轮实际查过的资料，追问来源可查看核对时间。群聊和发送审批不开放工具。
+
+
+### 专家中心与飞书共用设备选择
+
+工作台和飞书管家共用专家配置里的 runtime 字段。Mini 的内置 Pi 使用 `mini`，已配对 Alice 的只读 Pi 使用 `alice-pi`。后者独立于 Multica 的设备终端，仅对配对所有者开放。未关联项目、没有额外资料的支持角色可以选择 Alice。工作台、私聊历史互相隔离，工作台按运行端另存对话。会议接入仍在 Mini，其他 Multica 运行端仅供工作台使用。
+
+- Alice 在现有收件服务目录安装 Node 24 与 Pi 0.87.1。Node 路径为 `/usr/local/bin/node`，在该目录执行 `npm install --prefix ./pi-runtime --ignore-scripts --save-exact @earendil-works/pi-coding-agent@0.87.1`。同目录放置 `alice_pi.py`、`alice_gateway.cjs`、`meter_pi.py`、`meter_tools.ts` 和新版 `inbox_peer.py`。沿用本机个人授权和私网 TLS 网关，地址映射仅作用于该 Pi 子进程。收件和分析共用原有 LaunchAgent，无需新增定时任务。
+- Mini 同步更新 `experts.py`、`inbox_peer.py`、`inbox_steward.py`、`inbox_assistant.py`、`meter_pi.py`、`meter_knowledge.py` 和工作台脚本。在无会议、无处理中的回复和分析时先更新 Alice，再更新 Mini。确认收件正常、专家列表中 alicePi.online 为真，通过专家中心保存配置并核对版本递增。回退时先将角色切回 Mini，再回退服务。
+- Mini 保留管家、Jev、共享库读取和进度直答。Meter 分析由所选设备的 Pi 发起限定查询。每次查询绑定当前已领取的任务，仅准许本轮分配的资料类型，结束后即失效。超过 35 秒未收到 Alice 心跳，或分析未返回完整结果时，停止派单或提示失败。工作台不查询飞书收件箱。私聊发送审批独立于专家任务。
+- 回归运行 `tests/experts_test.py`、`tests/inbox_peer_test.py`、`tests/meter_knowledge_test.py`、`tests/inbox_steward_test.py` 和 `node tests/experts.browser.cjs`。用模拟问题验证真实 Pi 工具调用和断开行为，保留原有收件服务的单实例保护。
+
+### Meter 专家仅使用本机 MacBook Pro
+
+`mac-pi` 仅供已绑定个人助手、共享库及 Meter 角色的用户使用。飞书和工作台沿用同一角色选择。Mini 负责路由和按需读取两份 Quiet 笔记，Alice 可继续收件。Mac 不可用时停止回答，不在其他节点执行。切换前须结束进行中的分析、会议及发送任务。切换后刷新工作台，分别验证飞书提问、工作台对话及断连提示。
+
+- Mac 的 `asia.easyfleet.meter-mac` 登录服务从用户私有的 `~/.local/share/easyfleet/meter-mac` 启动 `meter_mac_worker.py`，同目录部署 `meter_mac.py`、`meter_pi.py`、`meter_tools.ts`、`alice_pi.py` 和 `alice_gateway.cjs`。后两者复用凭据读取函数与模型网关映射，凭据仍取本机个人配置。启动参数为 Mini 上 0700 的 `/home/q/.local/state/easyfleet/meter-mac`。通过已有 SSH 别名 `mini-via-seoul` 反向转发私有 Unix 套接字。Mini 端部署客户端 `meter_mac.py`，同时更新专家、管家、知识读取、问答及工作台脚本。
+- 只发送本人当前问题、预设主题标签和所需工具清单，按需提供已批准的精简笔记。只读看板和管道仓库已获取的 `origin/main` 快照，提供版本和限定实现检查结果，不自动拉取，不开放任意路径、命令或收件箱。Pi 仍通过个人模型网关推理。
+- 先验证同一版本的本机 Pi、只读检查和断网行为，再经专家中心切换。停用时保持离线提示，未经同意不切换执行设备。
+
+### 三位业务专家与飞书私聊
+
+本人管家的 `.steward` 通过 `businessRoles` 绑定专家中心的三个角色 ID。交付沿用 Meter，另外两位负责技能市场和售前。每位专家可在「专家中心 → 配置」选择自己的在线设备、Agent、模型和私有项目。原生执行端包括 Pi、Codex、Claude Code、ZCode、Antigravity 和 EasyAgent。选择运行时默认模型时由该工具决定实际模型。
+
+- Mini 上的 `native_experts.py` 使用现有 `~/.multica/profiles/easyfleet/config.json` 访问本机回环地址的 Multica。运行服务的用户必须与该配置一致。每次请求核对工作区、本人身份、设备、私有执行预设和会话归属。设备离线时不自动换机。项目关联本地目录时，所选设备须有对应绑定。
+- 迁移时先核对模型列表，再备份当前脚本、前端和私有 `profiles.json`。把原有角色的 `runtime` 改为已核实的运行时 UUID，填写该设备可用的模型 ID，递增 `rev`，保留角色 ID。同步 `native_experts.py`、`expert_bots.py`、`experts.py`、`inbox_steward.py`、`inbox_assistant.py` 及其依赖。确认会议、收件、发送和专家执行均空闲后重启会议服务，更新工作台。回退时一并恢复脚本、角色和网页。
+- 用仅本人可读写的 `.expert-bots` 文件为每条线配置 `role`、`app` 和本人在该应用的 `self`（Open ID）。三个应用分别使用 `easyfleet-meter`、`easyfleet-skills` 和 `easyfleet-sales` 配置，均与原管家分开。启动时核对角色和应用，检查每个应用的 `im.message.receive_v1` 监听。监听在线与私聊收发测试分开记录。
+- 专家机器人只接收绑定用户的私聊。工作台、管家和各个机器人分别开启会话，首轮附职责和偏好，后续发送用户原话。原生 Agent 负责工具调用和上下文管理。工作台勾选的 Quiet 摘录仅用于工作台。飞书私聊的会话和工具记录遵循 Multica 的保存策略，私聊入口本地只记会话定位信息。修改配置或发送 /clear 后开启新会话，旧记录保留。旧版只读对话不自动迁入。
+- 管家自动拟稿不调用可执行工具的原生会话。同事来信不会自动交给这些会话。专家使用所选 Agent 现有权限，角色文字不能替代执行端的权限控制。旧版 Mini、Alice、Mac 只读路径和 `skill_repository.py` 仅用于兼容旧配置。
+- 用模拟事件回归身份、去重、输入表情和卡片。用个人测试会话核对首轮、跨进程续聊、切换模型、工作目录和离线提示。检查工作台脚本、原管家与三位专家监听、Alice 收件连接。无需向真实联系人发送测试消息。

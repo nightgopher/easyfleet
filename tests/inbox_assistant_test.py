@@ -115,6 +115,64 @@ class TestBot(unittest.TestCase):
         self.bot.send.assert_not_called()
         self.relay.api.cli.assert_not_called()
 
+    def bind_meter(self):
+        experts=runpy.run_path(str(root/'experts.py'))
+        path=experts['store'](self.home,'u')/'profiles.json'
+        role=dict(id='bound',name='Meter 项目专家',runtime='mini',rev=2,prompt='职责',memory='知识')
+        path.write_text(json.dumps([role]))
+        self.bot.path.with_suffix('.meter').write_text(role['id'])
+        self.bot.meter_complete=Mock(return_value='当前进度待核实。')
+        return path
+
+    def test_meter_private_route_and_context_isolation(self):
+        self.bind_meter()
+        now=time.time()
+        row=dict(created=now,phase='ready',text='Meter 看板缺数',draft='不可附带草稿')
+        snap=dict(enabled=True,items=[row,dict(row,text='另一个项目'),dict(row,text='Meter 密码'),
+            dict(row,created=now-90000,text='Meter 旧问题'),dict(row,phase='sent',text='Meter 已处理')])
+        self.bot.history=[(now,'其他会话','私人内容')]
+        info={}
+        answer=self.bot.answer('meter项目现在存在什么问题不',snap,info=info)
+        role,_,history,signals=self.bot.meter_complete.call_args.args
+        self.assertEqual(role['memory'],'知识')
+        self.assertEqual(history,[])
+        self.assertEqual([s['来信'] for s in signals],['Meter 看板缺数'])
+        self.assertNotIn('不可附带草稿',str(signals))
+        self.assertEqual(self.bot.history,[])
+        kind,payload=bot['owner_payload'](answer,info)
+        self.assertEqual(kind,'interactive')
+        self.assertEqual(payload['header']['title']['content'],'Meter 项目专家')
+        self.bot.answer('那怎么对账呢',snap)
+        self.assertEqual(len(self.bot.meter_complete.call_args.args[2]),1)
+        self.assertIsNone(self.bot.meter_answer('EasyAgent 现在怎么样',snap,None,{}))
+        self.assertFalse(self.bot.meter_history)
+        self.assertIsNone(self.bot.meter_answer('那怎么对账',snap,None,{}))
+        for other in ('parameter怎么填','Meter群的历史消息','看看Meter项目群','kilometer'):
+            self.assertIsNone(self.bot.meter_answer(other,snap,None,{}))
+        self.assertIsNone(self.bot.meter_answer('Meter怎么了',snap,'quoted',{}))
+        self.assertEqual(self.bot.meter_complete.call_count,2)
+        self.bot.send.assert_called_once()  # only the initial simulated draft card
+
+    def test_meter_no_silent_fallback_or_cross_owner(self):
+        path=self.bind_meter()
+        snap=dict(enabled=True,items=[])
+        self.bot.meter_complete.side_effect=TimeoutError()
+        self.assertIn('暂时无法',self.bot.answer('MevoMeter 怎么对账',snap))
+        path.unlink()
+        self.assertIn('未找到',self.bot.answer('meter权限',snap))
+        self.assertEqual(self.bot.meter_complete.call_count,1)
+        self.assertNotIn('owner-chat',str(self.relay.handle.call_args_list))
+
+    def test_dm_paused_during_history_read(self):
+        m=dict(chat_id='oc_bot',sender=dict(id='ou_owner',sender_type='user'),
+               create_time=str(self.bot.state['cursor']+1),message_id='om_new')
+        self.relay.api.cli.return_value=dict(items=[m])
+        self.relay.dm_enabled.return_value=False
+        self.relay.handle.return_value=dict(enabled=False)
+        self.bot.read('oc_bot',leased=True)
+        self.assertTrue(self.bot.incoming.empty())
+        self.relay.api.cli.assert_called_once()
+
     def test_typing_while_pending_order_dedup_and_failed_send(self):
         t=self.bot.state['cursor']+1
         m=dict(chat_id='oc_bot',sender=dict(id='ou_owner',sender_type='user'),

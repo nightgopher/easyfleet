@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"net"
 	"net/http"
@@ -54,6 +55,23 @@ func meetings(w http.ResponseWriter, r *http.Request, mc http.Handler) {
 	if err != nil {
 		w.WriteHeader(413)
 		return
+	}
+	// A chat may only be associated with a private project owned by this user.
+	var payload map[string]json.RawMessage
+	if json.Unmarshal(data, &payload) != nil {
+		w.WriteHeader(400)
+		return
+	}
+	var action, project string
+	var clear bool
+	_ = json.Unmarshal(payload["action"], &action)
+	_ = json.Unmarshal(payload["project"], &project)
+	_ = json.Unmarshal(payload["clear"], &clear)
+	if action == "expert-factory" || (action == "inbox-memory" && project != "" && !clear) {
+		if uid, code := privateOwner(mc, r, project); code != 200 || uid != owner {
+			w.WriteHeader(403)
+			return
+		}
 	}
 	req, _ := http.NewRequestWithContext(r.Context(), "POST", "http://meeting/", bytes.NewReader(data))
 	req.Header.Set("X-Owner", owner)

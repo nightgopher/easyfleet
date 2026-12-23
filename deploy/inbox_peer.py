@@ -37,7 +37,8 @@ def save(path, text):
 
 
 class Relay:
-    def __init__(self, cfg, key, api, signing_key):
+    def __init__(self, cfg, key, api, signing_key, router=None):
+        self.router=router
         self.signing_key = signing_key
         self.cfg, self.key, self.api = cfg, key, api
         self.condition = threading.Condition()
@@ -46,6 +47,35 @@ class Relay:
         self.shown = {}
         self.approvals = {}
         self.alive = 0
+        self.pi_seen = 0
+        self.dm_enabled_until = 0
+        self.dm_generation = 0
+
+    def dm_enabled(self):
+        # Short lease from the existing card sync. Never cache the inbox itself.
+        with self.condition:
+            return time.monotonic() < self.dm_enabled_until
+
+    def pi_online(self):
+        return bool(self.pi_seen and time.monotonic()-self.pi_seen < 35)
+
+    def expert(self, owner, model, data, tools=(), fetch=None):
+        # Internal only. Public inbox actions cannot supply an execution job or callback.
+        if owner!=self.cfg['owner'] or not self.pi_online():
+            raise ConnectionError('Alice offline')
+        request=dict(action='expert-pi',runtime='alice-pi',model=model,data=data,tools=sorted(tools))
+        used={}
+        def source(name):
+            if not fetch or name not in tools or name in used:
+                raise ValueError('source outside request')
+            used[name]=fetch(name)
+            return used[name]
+        result=self._submit(request,source)
+        if (result.get('runtime')!='alice-pi' or result.get('model')!=model
+                or result.get('used')!=sorted(used) or (tools and not used)
+                or not isinstance(result.get('answer'),str) or not 0<len(result['answer'])<=1200):
+            raise ConnectionError('Alice did not complete analysis')
+        return result['answer'],used
 
     def handle(self, owner, req):
         if owner != self.cfg['owner']:
@@ -72,8 +102,17 @@ class Relay:
             with self.condition:
                 self.recipients={r['chat']:(time.monotonic()+900,r) for r in rows}
             return dict(targets=rows)
+        if req['action']=='expert-pi':
+            return dict(error='不支持的操作')
+        return self._submit(req)
+
+    def _submit(self,req,source=None):
         with self.condition:
             now = time.monotonic()
+            if req['action'] in ('inbox-pause','inbox-enable'):
+                self.dm_generation+=1
+                self.dm_enabled_until=0
+            generation=self.dm_generation
             if req['action']=='inbox-compose':
                 expiry,target=self.recipients.get(req.get('chat'),(0,None))
                 if not target or expiry<=now or target.get('name')!=req.get('name'):
@@ -94,12 +133,16 @@ class Relay:
             elif req['action']=='inbox-pause':
                 self.approvals.clear()
             jobid = secrets.token_hex(16)
-            job = self.pending[jobid] = dict(request=req)
+            job = self.pending[jobid] = dict(request=req,source=source,seen=set())
             self.condition.notify_all()
             try:
-                if not self.condition.wait_for(lambda:'response' in job, timeout=115 if req['action']=='owner-chat' else 5):
+                if not self.condition.wait_for(lambda:'response' in job, timeout=60 if source else 115 if req['action']=='owner-chat' else 5):
                     return offline
                 result = job['response']
+                if source:
+                    return result
+                if generation==self.dm_generation and req['action']=='inbox-list':
+                    self.dm_enabled_until=now+5 if result.get('enabled') and not result.get('error') else 0
                 if 'items' in result:
                     if getattr(self,'assistant',None):
                         result['assistantNotice']=self.assistant.notice()
@@ -121,12 +164,25 @@ class Relay:
         if op=='poll':
             with self.condition:
                 self.alive = time.monotonic()
-                self.condition.wait_for(lambda:any('taken' not in j for j in self.pending.values()), timeout=20)
+                self.pi_seen = self.alive if data.get('expert')=='alice-pi-v1' else 0
+                self.condition.wait_for(lambda:any('taken' not in j and (self.pi_seen or not j.get('source'))
+                                                   for j in self.pending.values()), timeout=20)
                 for k,j in self.pending.items():
+                    if j.get('source') and not self.pi_seen:
+                        continue
                     if 'taken' not in j:
                         j['taken'] = True
                         return dict(job=k,request=j['request'])
                 return {}
+        if op=='expert-source':
+            with self.condition:
+                j=self.pending.get(data['job'])
+                name=data['name']
+                if (not j or not j.get('taken') or not j.get('source') or 'response' in j
+                        or name not in j['request']['tools'] or name in j['seen']):
+                    raise ValueError()
+                j['seen'].add(name)
+            return j['source'](name)
         if op=='result':
             with self.condition:
                 j = self.pending.get(data['job'])
@@ -144,10 +200,16 @@ class Relay:
                 raise ValueError()
             rows = self.api.search(start,end)
             return [dict(r,ticket=self.ticket(r)) for r in rows]
-        if op in ('context','reply','background'):
+        if op=='business':
+            return BASE['WORK']['classify'](data.get('tags'),self.router)
+        if op in ('context','brief','reply','background'):
             row=data['row']
             if not hmac.compare_digest(row['ticket'],self.ticket(row)):
                 raise ValueError()
+            if op=='brief':
+                recent=[]
+                text=self.api.context(row,recent)
+                return dict(text=text,recent=recent)
             if op=='context':
                 return self.api.context(row)
             if op=='background':
@@ -213,16 +275,17 @@ class Server(socketserver.ThreadingMixIn,socketserver.UnixStreamServer):
     daemon_threads=True
 
 
-def serve(home):
+def serve(home,router=None,model_env=None):
     key=(home/'alice.key').read_bytes().strip()
     if len(key)!=64: raise ValueError()
     cfg=json.loads((home/'inbox.json').read_text())
     signing_key=(home/'candidate.key').read_bytes().strip()
     if len(signing_key)!=64: raise ValueError()
-    relay=Relay(cfg,key,BASE['Feishu'](cfg),signing_key)
+    relay=Relay(cfg,key,BASE['Feishu'](cfg),signing_key,router)
     path=Path.home()/'easyfleet/socket/inbox-peer.sock'
     path.unlink(missing_ok=True)
     server=Server(str(path),Handler)
+    relay.model_env=model_env or {}
     server.relay=relay
     threading.Thread(target=server.serve_forever,daemon=True).start()
     module=Path(__file__).with_name('inbox_assistant.py')
@@ -287,8 +350,16 @@ class Remote:
     def search(self,start,end):
         return self.call('search',start=start,end=end)
 
-    def context(self,row):
-        return self.call('context',row={k:row[k] for k in (*FIELDS,'ticket','revision') if k in row})
+    def classify(self,tags):
+        return self.call('business',tags=tags)
+
+    def context(self,row,recent=None):
+        signed={k:row[k] for k in (*FIELDS,'ticket','revision') if k in row}
+        if recent is None:
+            return self.call('context',row=signed)
+        result=self.call('brief',row=signed)
+        recent.extend(result['recent'])
+        return result['text']
 
     def background(self,row):
         if not HISTORY['REFERENCE'].search(row['text']):
@@ -448,6 +519,22 @@ def worker(home):
     inbox=AliceInbox(home,save,{})
     inbox.api=Remote(home)
     inbox.start()
+    module=home/'alice_pi.py'
+    execute=runpy.run_path(str(module))['execute'] if module.exists() else None
+    slots=threading.BoundedSemaphore(2)
+    def expert(job):
+        result=dict(error='未完成分析')
+        if slots.acquire(False):
+            try:
+                result=execute(job['request'],lambda name:inbox.api.call('expert-source',job=job['job'],name=name))
+            except Exception:
+                pass
+            finally:
+                slots.release()
+        try:
+            inbox.api.call('result',job=job['job'],response=result)
+        except Exception:
+            pass
     def answer(job):
         try:
             text=inbox.answer(job['request'])
@@ -459,8 +546,10 @@ def worker(home):
             pass
     while True:
         try:
-            job=inbox.api.call('poll')
-            if job and job['request']['action']=='owner-chat':
+            job=inbox.api.call('poll',expert='alice-pi-v1' if execute else '')
+            if job and job['request']['action']=='expert-pi' and execute:
+                threading.Thread(target=expert,args=(job,),daemon=True).start()
+            elif job and job['request']['action']=='owner-chat':
                 threading.Thread(target=answer,args=(job,),daemon=True).start()
             elif job:
                 response=inbox.handle(inbox.cfg['owner'],job['request'])
