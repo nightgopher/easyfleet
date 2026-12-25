@@ -2,11 +2,12 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const vm = require('node:vm')
+const { execFileSync } = require('node:child_process')
 
-async function setup({status=200,history=false,auto=false,background=false}={}){
+async function setup({status=200,history=false,auto=false,background=false,onToast}={}){
   const nodes = new Map()
   function $(key) {
-    if (!nodes.has(key)) nodes.set(key, {buttons:[],append(b){this.buttons.push(b.textContent)},setAttribute(){},getAttribute(){},style:{},classList:{toggle(){},contains(){return false}},value:''})
+    if (!nodes.has(key)) nodes.set(key, {buttons:[],append(b){this.buttons.push(b.textContent)},setAttribute(){},getAttribute(){},focus(){},style:{},classList:{add(){},remove(){},toggle(){},contains(){return false}},value:'',firstChild:{append(){}},lastChild:{}})
     return nodes.get(key)
   }
   const runtimes = ['a','b','z'].map(id=>({
@@ -52,8 +53,8 @@ async function setup({status=200,history=false,auto=false,background=false}={}){
   }
   let tick,retry
   if(background)$('#expertPicker').isConnected=true
-  const context=vm.createContext({$,fetch,TextEncoder,AbortSignal,window:{fleetApiOrigin:"https://scheduler.example",addEventListener(){}},date:String,tile:String,setTimeout(fn){retry=fn},view:{},pages:{},document:{createElement:()=>({}),cookie:'',body:{dataset:{}},addEventListener(){}},
-    page:'agent',id:'',setInterval(fn){tick=fn},clearTimeout,online:()=>[],esc:String,icon:String,dot:String,go(){},toast:assert.fail})
+  const context=vm.createContext({$,fetch,TextEncoder,AbortSignal,File,Blob,Uint8Array,Uint32Array,DataView,CompressionStream,Response,window:{fleetApiOrigin:"https://scheduler.example",addEventListener(){}},date:String,tile:String,setTimeout(fn){retry=fn},view:{},pages:{},document:{createElement:()=>({lastChild:{},prepend(){}}),cookie:'',body:{dataset:{}},addEventListener(){}},
+    page:'agent',id:'',setInterval(fn){tick=fn},clearTimeout,online:()=>[],esc:String,icon:String,dot:String,go(){},toast:onToast||assert.fail})
   vm.runInContext(fs.readFileSync(__dirname+'/../web/dispatch.js','utf8')+';globalThis.app=dispatch',context)
   const app=context.app
   await app.init()
@@ -277,4 +278,66 @@ test('business context keeps the selected execution tool and task title',async()
     assert.equal(writes[0][1].title,'核对需求')
     assert.match(writes[1][1].content,/核对需求[\s\S]*售前专家\n按条款整理/)
   }
+})
+
+test('dropping a folder zips nested files with UTF-8 paths and ignores OS junk',async()=>{
+  const toasts=[]
+  const {$,ready}=await setup({onToast:m=>toasts.push(m)})
+  const fileEntry=(name,content)=>({
+    isFile:true,isDirectory:false,name,
+    file(ok){ok(new File([content],name,{lastModified:Date.UTC(2026,5,1,12,0,0)}))}
+  })
+  const dirEntry=(name,batches)=>({
+    isFile:false,isDirectory:true,name,
+    createReader(){
+      let i=0
+      return {readEntries(ok){ok(i<batches.length?batches[i++]:[])}}
+    }
+  })
+  const longText='EasyFleet 文件夹打包测试\n'.repeat(20)
+  const subDir=dirEntry('子目录',[[fileEntry('说明.md',longText)]])
+  const rootDir=dirEntry('项目资料',[
+    [fileEntry('.DS_Store','junk'),fileEntry('a.txt','hello')],
+    [subDir]
+  ])
+  const looseFile=fileEntry('note.txt','single')
+  let prevented=false
+  $('#compose').ondrop({
+    preventDefault(){prevented=true},
+    dataTransfer:{
+      files:[],
+      items:[
+        {kind:'file',webkitGetAsEntry:()=>rootDir},
+        {kind:'file',webkitGetAsEntry:()=>looseFile}
+      ]
+    }
+  })
+  assert.equal(prevented,true)
+  for(let i=0;i<20&&($('#fileTray')._files?.length||0)<2;i++)await new Promise(r=>setTimeout(r,15))
+  const attached=$('#fileTray')._files
+  assert.equal(attached.length,2)
+  assert.equal(attached[0].file.name,'项目资料.zip')
+  assert.equal(attached[0].file.type,'application/zip')
+  assert.equal(attached[1].file.name,'note.txt')
+  assert.ok(toasts.some(t=>/已将文件夹「项目资料」打包为 项目资料\.zip（2 个文件）/.test(t)))
+
+  const zipBuf=Buffer.from(await attached[0].file.arrayBuffer())
+  const inspected=JSON.parse(execFileSync('python3',['-c',
+    'import io,json,sys,zipfile; z=zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())); assert z.testzip() is None; print(json.dumps({n:z.read(n).decode() for n in z.namelist()}))'
+  ],{input:zipBuf,encoding:'utf8'}))
+  assert.deepEqual(inspected,{
+    '项目资料/a.txt':'hello',
+    '项目资料/子目录/说明.md':longText
+  })
+
+  // Empty folder shows toast and does not add an attachment
+  const emptyDir=dirEntry('空目录',[[fileEntry('.DS_Store','junk')]])
+  $('#compose').ondrop({
+    preventDefault(){},
+    dataTransfer:{files:[],items:[{kind:'file',webkitGetAsEntry:()=>emptyDir}]}
+  })
+  await ready()
+  await new Promise(r=>setTimeout(r,20))
+  assert.equal($('#fileTray')._files.length,2)
+  assert.ok(toasts.some(t=>/文件夹「空目录」为空，未添加/.test(t)))
 })

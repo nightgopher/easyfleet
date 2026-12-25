@@ -2771,25 +2771,144 @@ const dispatch = (() => {
     }
     tray.lastChild.textContent=files.length+'/6 · '+(busy?'正在提交附件…':files.some(x=>imageName(x.file.name))?'识图取决于所选工具和模型':'发送时上传到当前会话')
   }
+  let crcTable
+  function crc32(bytes){
+    if(!crcTable){
+      crcTable=new Uint32Array(256)
+      for(let i=0;i<256;i++){
+        let c=i
+        for(let k=0;k<8;k++)c=(c&1)?(0xedb88320^(c>>>1)):(c>>>1)
+        crcTable[i]=c>>>0
+      }
+    }
+    let c=0xffffffff
+    for(let i=0;i<bytes.length;i++)c=crcTable[(c^bytes[i])&0xff]^(c>>>8)
+    return (c^0xffffffff)>>>0
+  }
+  function dosDateTime(ms){
+    const d=new Date(ms||Date.now()),year=Math.max(1980,Math.min(2107,d.getFullYear()))
+    return [((d.getHours()<<11)|(d.getMinutes()<<5)|(d.getSeconds()>>1))&0xffff,(((year-1980)<<9)|((d.getMonth()+1)<<5)|d.getDate())&0xffff]
+  }
+  async function deflateRaw(bytes){
+    if(typeof CompressionStream!=='function'||bytes.length<64)return null
+    try{
+      const cs=new CompressionStream('deflate-raw'),w=cs.writable.getWriter()
+      w.write(bytes);w.close()
+      const out=new Uint8Array(await new Response(cs.readable).arrayBuffer())
+      return out.length<bytes.length?out:null
+    }catch{return null}
+  }
+  const readEntryFile=entry=>new Promise((resolve,reject)=>entry.file(resolve,reject))
+  const readAllEntries=dir=>new Promise((resolve,reject)=>{
+    const reader=dir.createReader(),out=[]
+    const next=()=>reader.readEntries(batch=>{
+      if(!batch.length){resolve(out);return}
+      out.push(...batch);next()
+    },reject)
+    next()
+  })
+  async function collectDirectory(root,maxFiles=2000,maxRawBytes=200*1024*1024){
+    const rootName=(root.name||'folder').replace(/[\\/\0]+/g,'_')
+    const out=[]
+    let rawBytes=0
+    async function walk(dir,prefix){
+      const children=await readAllEntries(dir)
+      for(const entry of children){
+        if(!entry?.name||entry.name==='.DS_Store'||entry.name==='Thumbs.db'||entry.name==='__MACOSX')continue
+        const rel=prefix+'/'+entry.name
+        if(entry.isDirectory){await walk(entry,rel);continue}
+        if(!entry.isFile)continue
+        if(out.length>=maxFiles)throw Error('FOLDER_TOO_MANY_FILES')
+        const file=await readEntryFile(entry)
+        rawBytes+=file.size||0
+        if(rawBytes>maxRawBytes)throw Error('FOLDER_TOO_LARGE')
+        out.push({path:rel,file})
+      }
+    }
+    await walk(root,rootName)
+    return {rootName,items:out}
+  }
+  async function zipFolder(rootName,items,maxZipBytes=50*1024*1024){
+    const enc=new TextEncoder(),localParts=[],centralParts=[]
+    let offset=0,cdSize=0
+    for(const {path,file} of items){
+      const nameBytes=enc.encode(path)
+      const raw=new Uint8Array(await file.arrayBuffer())
+      const crc=crc32(raw)
+      const deflated=await deflateRaw(raw)
+      const method=deflated?8:0,data=deflated||raw
+      const [dosTime,dosDate]=dosDateTime(file.lastModified)
+      const lhLen=30+nameBytes.length,chLen=46+nameBytes.length
+      if(offset+lhLen+data.length+cdSize+chLen+22>maxZipBytes)throw Error('FOLDER_TOO_LARGE')
+      const lh=new Uint8Array(lhLen),lv=new DataView(lh.buffer)
+      lv.setUint32(0,0x04034b50,true);lv.setUint16(4,20,true);lv.setUint16(6,0x0800,true);lv.setUint16(8,method,true)
+      lv.setUint16(10,dosTime,true);lv.setUint16(12,dosDate,true);lv.setUint32(14,crc,true)
+      lv.setUint32(18,data.length,true);lv.setUint32(22,raw.length,true);lv.setUint16(26,nameBytes.length,true)
+      lh.set(nameBytes,30)
+      localParts.push(lh,data)
+      const ch=new Uint8Array(chLen),cv=new DataView(ch.buffer)
+      cv.setUint32(0,0x02014b50,true);cv.setUint16(4,20,true);cv.setUint16(6,20,true);cv.setUint16(8,0x0800,true)
+      cv.setUint16(10,method,true);cv.setUint16(12,dosTime,true);cv.setUint16(14,dosDate,true);cv.setUint32(16,crc,true)
+      cv.setUint32(20,data.length,true);cv.setUint32(24,raw.length,true);cv.setUint16(28,nameBytes.length,true)
+      cv.setUint32(42,offset,true)
+      ch.set(nameBytes,46)
+      centralParts.push(ch)
+      offset+=lhLen+data.length;cdSize+=chLen
+    }
+    const eocd=new Uint8Array(22),ev=new DataView(eocd.buffer)
+    ev.setUint32(0,0x06054b50,true);ev.setUint16(8,items.length,true);ev.setUint16(10,items.length,true)
+    ev.setUint32(12,cdSize,true);ev.setUint32(16,offset,true)
+    const zipName=/\.zip$/i.test(rootName)?rootName:rootName+'.zip'
+    return new File([...localParts,...centralParts,eocd],zipName,{type:'application/zip'})
+  }
   function setupFiles(box){
     const input=$('#fileInput'),form=$('#compose')
     if(!input)return
     $('#citeKnowledge').onclick=()=>knowledgeDialog(true)
     $('#addFile').onclick=()=>input.click()
-    function add(items){
+    function add(items,key=draftKey()){
       if(busy)return
-      const files=[...pickedFiles()]
+      const files=[...(fileDrafts.get(key)||[])]
       for(const file of items){
         if(files.length>=6){toast('每条消息最多 6 个附件');break}
         const isImg=imageName(file.name)
-        if(!isImg&&!/\.(mp4|mov|webm|m4v|mp3|wav|m4a|ogg|pdf|md|txt|csv|json|log|docx?|xlsx?|pptx?|zip)$/i.test(file.name)){toast('支持图片、视频（MP4/MOV/WebM）、音频、PDF、常见文档和 ZIP');continue}
+        if(!isImg&&!/\.(mp4|mov|webm|m4v|mp3|wav|m4a|ogg|pdf|md|txt|csv|json|log|docx?|xlsx?|pptx?|zip)$/i.test(file.name)){toast('支持图片、视频（MP4/MOV/WebM）、音频、PDF、常见文档、ZIP，或直接拖入文件夹');continue}
         const maxBytes=isImg?8*1024*1024:50*1024*1024
         if(!file.size||file.size>maxBytes){toast(isImg?'图片附件需非空且不超过 8 MB':'附件需非空且不超过 50 MB');continue}
         const src=isImg?readFile(file):null
         if(src)src.catch(()=>toast('读取附件失败，请重新选择'))
         files.push({file,src})
       }
-      fileDrafts.set(draftKey(),files);resetRoute();state();box.focus()
+      fileDrafts.set(key,files)
+      if(key===draftKey()){resetRoute();state();box.focus()}
+    }
+    async function addDroppedEntries(entries){
+      if(busy)return
+      const key=draftKey()
+      for(const entry of entries){
+        if(busy)return
+        if((fileDrafts.get(key)||[]).length>=6){toast('每条消息最多 6 个附件');break}
+        if(entry.isFile){
+          try{add([await readEntryFile(entry)],key)}
+          catch{toast('读取附件失败，请重新选择')}
+          continue
+        }
+        if(!entry.isDirectory)continue
+        const label=entry.name||'文件夹'
+        toast('正在打包文件夹「'+label+'」…')
+        try{
+          const {rootName,items}=await collectDirectory(entry)
+          if(!items.length){toast('文件夹「'+label+'」为空，未添加');continue}
+          const zip=await zipFolder(rootName,items)
+          if(busy)return
+          add([zip],key)
+          toast('已将文件夹「'+label+'」打包为 '+zip.name+'（'+items.length+' 个文件）')
+        }catch(err){
+          if(err?.message==='FOLDER_TOO_MANY_FILES')toast('文件夹「'+label+'」包含文件过多（超过 2000 个），请精简或手动压缩后上传')
+          else if(err?.message==='FOLDER_TOO_LARGE')toast('文件夹「'+label+'」打包后超过 50 MB，请缩小范围后再拖入')
+          else toast('读取文件夹「'+label+'」失败，请重试')
+        }
+      }
     }
     input.onchange=()=>{add(input.files);input.value=''}
     box.onpaste=e=>{
@@ -2800,7 +2919,11 @@ const dispatch = (() => {
     form.ondragleave=e=>{if(!form.contains(e.relatedTarget))form.classList.remove('dragFiles')}
     form.ondrop=e=>{
       form.classList.remove('dragFiles')
-      if(e.dataTransfer.files.length){e.preventDefault();add(e.dataTransfer.files)}
+      const dt=e.dataTransfer
+      if(!dt)return
+      const entries=dt.items?[...dt.items].map(i=>i.kind==='file'&&typeof i.webkitGetAsEntry==='function'?i.webkitGetAsEntry():null).filter(Boolean):[]
+      if(entries.some(x=>x.isDirectory)){e.preventDefault();addDroppedEntries(entries);return}
+      if(dt.files?.length){e.preventDefault();add(dt.files)}
     }
   }
   // Only reuse previews for the submitting user and the exact native session.
@@ -2976,7 +3099,7 @@ const dispatch = (() => {
     for(const t of sentPrompts)push(t)
     return list
   }
-  const writerHTML=()=>'<div class="writer"><div id="turnQueue" hidden></div><form id="compose"><input id="fileInput" hidden type="file" multiple accept=".png,.jpg,.jpeg,.webp,.gif,.mp4,.mov,.webm,.m4v,.mp3,.wav,.m4a,.ogg,.pdf,.txt,.md,.json,.log,.csv,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip"><div id="fileTray" hidden></div><div class="voiceRow"><textarea id="prompt" rows="1" maxlength="16000" placeholder="描述任务，或直接提问…" aria-label="给选定设备发送任务"></textarea><button type="button" id="voiceMic" aria-label="语音输入" title="语音输入 · 通过 Magpie 转成草稿"><svg width="21" height="21" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3"/></svg></button></div><div id="voiceBar" hidden><span id="voiceLabel" role="status"></span><button type="button" id="voiceCancel">取消</button><button type="button" id="voiceFinish">转文字</button></div><div id="recommendation" role="status" hidden></div><div class="controlbar"><button type="button" id="addFile" aria-label="添加图片或文件" title="粘贴、拖入或选择附件，图片不超过 8 MB，视频和文件不超过 50 MB">'+icon('plus')+'</button><button type="button" id="citeKnowledge" hidden title="引用项目知识" aria-label="引用项目知识">知识</button><button id="mobileSettings"  type="button" aria-label="执行设置" aria-haspopup="dialog"></button><div id="choices"></div><button id="steerTurn" type="button" title="尝试补充到本轮，若已结束则作为新消息发送" hidden>立即补充</button><button id="submitTask" type="submit" aria-label="发送任务"></button><button type="button" id="stopTurn" title="停止当前执行" aria-label="停止当前执行" hidden><span class="square"></span></button></div></form><div class="under"><span id="feedback" role="status"></span><small><span id="keyHint">Enter 发送 · Shift + Enter 换行 · ↑↓ 历史输入</span></small></div><details class="routeLog"><summary>调度记录 · 本机最近 30 条</summary><div id="routeHistory"></div></details></div>'
+  const writerHTML=()=>'<div class="writer"><div id="turnQueue" hidden></div><form id="compose"><input id="fileInput" hidden type="file" multiple accept=".png,.jpg,.jpeg,.webp,.gif,.mp4,.mov,.webm,.m4v,.mp3,.wav,.m4a,.ogg,.pdf,.txt,.md,.json,.log,.csv,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip"><div id="fileTray" hidden></div><div class="voiceRow"><textarea id="prompt" rows="1" maxlength="16000" placeholder="描述任务，或直接提问…" aria-label="给选定设备发送任务"></textarea><button type="button" id="voiceMic" aria-label="语音输入" title="语音输入 · 通过 Magpie 转成草稿"><svg width="21" height="21" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3"/></svg></button></div><div id="voiceBar" hidden><span id="voiceLabel" role="status"></span><button type="button" id="voiceCancel">取消</button><button type="button" id="voiceFinish">转文字</button></div><div id="recommendation" role="status" hidden></div><div class="controlbar"><button type="button" id="addFile" aria-label="添加图片或文件" title="粘贴、拖入文件或文件夹，或选择附件，图片不超过 8 MB，视频和文件不超过 50 MB">'+icon('plus')+'</button><button type="button" id="citeKnowledge" hidden title="引用项目知识" aria-label="引用项目知识">知识</button><button id="mobileSettings"  type="button" aria-label="执行设置" aria-haspopup="dialog"></button><div id="choices"></div><button id="steerTurn" type="button" title="尝试补充到本轮，若已结束则作为新消息发送" hidden>立即补充</button><button id="submitTask" type="submit" aria-label="发送任务"></button><button type="button" id="stopTurn" title="停止当前执行" aria-label="停止当前执行" hidden><span class="square"></span></button></div></form><div class="under"><span id="feedback" role="status"></span><small><span id="keyHint">Enter 发送 · Shift + Enter 换行 · ↑↓ 历史输入</span></small></div><details class="routeLog"><summary>调度记录 · 本机最近 30 条</summary><div id="routeHistory"></div></details></div>'
   function setupWriter(key,text){
     const box=$('#prompt')
     box.value=text
