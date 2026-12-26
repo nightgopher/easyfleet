@@ -597,3 +597,44 @@ dialog.quietDialog{width:min(570px,94vw);max-height:88dvh;margin:auto;padding:22
 .deskPicker .quietRows svg{color:var(--accent)}
 .deskBinding [data-picker]:hover,.deskPicker .quietRows button:hover{background:#0c987610}
 .deskBinding button[hidden]{display:none}
+
+/* Account activity stays reachable even when the project rail is closed. */
+#activityBell{position:relative;flex:none;min-width:40px;min-height:40px;color:var(--ink)}
+#activityBell span{position:absolute;top:0;right:0;min-width:17px;padding:1px 4px;border-radius:14px;background:#08735d;color:white;font:600 11px/15px system-ui}
+#activityPanel{width:min(448px,94vw);padding:0;max-height:84dvh;border:1px solid var(--line);border-radius:20px;color:var(--ink);background:var(--surface,white);box-shadow:0 16px 60px #103a322b}
+#activityPanel[open]{display:flex;flex-direction:column;overflow:hidden}
+#activityPanel::backdrop{background:#102d285c}
+#activityPanel>div:not(.activityList){display:flex;align-items:center;gap:6px;flex:none}
+.activityHead,.activityFoot{justify-content:space-between;padding:10px 16px}
+#activityPanel button{min-height:40px;color:var(--accent)}
+#activityPanel .pushLine{margin:0 16px;background:var(--wash);padding:12px 14px;border-radius:12px;justify-content:space-between}
+.pushLine button{flex:none;font-weight:600}
+.pushLine small{margin-top:3px}
+.activityFilters{padding:10px 12px}
+.activityFilters button{font-size:13px}
+.activityFilters button[aria-pressed=true]{background:#0c9c7b1c;font-weight:650}
+.activityFilters button:last-child{margin-left:auto}
+.activityList{overflow:auto;overscroll-behavior:contain;min-height:88px;border-block:1px solid var(--line)}
+.activityList p{text-align:center;padding:26px 12px;font-size:14px}
+#activityPanel .activityItem{width:100%;border-radius:0;display:grid;gap:4px;justify-content:stretch;text-align:left;padding:12px 20px;color:var(--ink)}
+.activityItem+.activityItem{border-top:1px solid var(--line)}
+.activityItem span{display:flex;align-items:center;gap:6px;font-size:12px}
+.activityItem strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.activityItem time{margin-left:auto;color:var(--sub)}
+.activityItem.seen strong{font-weight:400;color:var(--sub)}
+.activityItem.fresh span:before{content:"";border-radius:50%;width:7px;height:7px;background:var(--accent)}
+.activityItem .done,.activityMark.done{color:var(--accent)}
+.activityItem .failed,.activityMark.failed{color:var(--warn)}
+.activityFoot{font-size:12px;color:var(--sub)}
+#recent .activityMark{font-size:11px;font-weight:600;padding-right:5px;font-style:normal}
+#recent .dot.finished{display:none}
+#activityBanner{display:block;position:fixed;z-index:90;top:calc(60px + env(safe-area-inset-top));right:16px;max-width:min(380px,90vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:13px 18px;background:#085f50;color:white;box-shadow:0 5px 20px #002b2340}
+@media(max-width:720px){
+ #activityPanel{width:100vw;max-width:100vw;margin:auto 0 0;border:0;border-radius:20px 20px 0 0;padding-bottom:env(safe-area-inset-bottom)}
+ #activityBell{margin-left:auto}
+ main>header #activityBell~#side{margin-left:0}
+ main>header:has(#activityBell){gap:2px}
+ main>header:has(#activityBell) #sync.stale{overflow:hidden;font-size:0;gap:0}
+ #activityPanel button{min-height:44px}
+ .activityFilters{gap:0!important}
+}

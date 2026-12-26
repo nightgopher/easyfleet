@@ -2028,6 +2028,11 @@ const dispatch = (() => {
       }).catch(()=>{})])
       selected=chooseRuntime()
       setDefault()
+      alerts=window.fleetAlerts?.({user,call,chat,rootOf,caption,projectName,historyList,refresh:async()=>{await inventory();await loadLinks()},visible:a=>{
+        const pane=$('#messages')
+        return page==='agent'&&current&&rootOf(current)===rootOf(a.session)&&pane&&!readingSession&&!readError&&
+          pane.scrollHeight-pane.scrollTop-pane.clientHeight<75&&timeline.some(m=>m.task_id===a.task&&(m.role==='assistant'||m.failure_reason))
+      }})
       setupLibrary()
       meetingUpdates()
       setInterval(meetingUpdates,30000)
@@ -2489,6 +2494,7 @@ const dispatch = (() => {
   }
   // Session organisation belongs to this browser profile, scoped by account.
   const prefKey=()=> 'fleet.library.'+user?.id+'.'+workspace?.id
+  let alerts
   let library={},inFlight=null,fetchingTasks=false,query='',archived=false
   const pref=s=>library[rootOf(s.id)]||{}
   const caption=s=>pref(s).title||s.title||'新对话'
@@ -2544,6 +2550,7 @@ const dispatch = (() => {
       inFlight=Array.isArray(data?.tasks)?data.tasks:null
     }catch{inFlight=null}
     finally{fetchingTasks=false}
+    alerts?.sync(inFlight)
     historyList()
     if(page==='overview')dashboard()
   }
@@ -2772,7 +2779,7 @@ const dispatch = (() => {
     list.forEach(({s,depth,anchor,keep,kids,open},rank)=>{
       const pid=s.project_id||'',devices=group(pid),groupTarget=target(bound(chat(primary(anchor.id))))
       totals.set(pid,(totals.get(pid)||0)+1)
-      if(pid&&!depth&&!keep&&!query&&!archived&&!pref(s).pinned&&active!==s.id&&!running(s.id)&&!failedThreads.has(s.id)){
+      if(pid&&!depth&&!keep&&!query&&!archived&&!pref(s).pinned&&active!==s.id&&!running(s.id)&&!alerts?.unread(s.id)&&!failedThreads.has(s.id)){
         const n=(ordinary.get(pid)||0)+1
         ordinary.set(pid,n)
         if(n>3&&!expandedHistory.has(pid))return
@@ -2784,12 +2791,13 @@ const dispatch = (() => {
       const detail=r?[...(depth?[host(r)]:[]),tool(r),config.model||'默认模型'].join(' · '):'执行端不可用'
       const live=active===s.id&&document.body.dataset.fleetRunning!==undefined
         ?document.body.dataset.fleetRunning==='true':running(s.id)
-      const status=live?'执行中':failedThreads.has(s.id)?'执行失败':''
+      const note=alerts?.unread(s.id)
+      const status=live?'执行中':note?.state==='done'?'已完成':note||failedThreads.has(s.id)?'执行失败':''
       const deviceRow=!archived&&temporaryDevice(s)
       const name=deviceRow?host(r)+(caption(s)==='空白会话'?'':' · '+caption(s)):caption(s)
       const hint=[caption(s),r&&host(r),detail,status].filter(Boolean).join(' · ')
       const toggle=kids?'<button class="deskFold" data-subtree="'+esc(s.id)+'" aria-expanded="'+open+'" aria-label="切换 '+kids+' 个分支">'+(open?'⌄':'›')+kids+'</button>':''
-      devices.get(key).buttons.push('<div class="threadRow"'+(depth?' style="padding-left:'+Math.min(depth*13,52)+'px"':'')+'>'+toggle+'<button class="thread '+(active===s.id?'chosen':'')+'" title="'+esc(hint)+'" data-rank="'+rank+'" data-session="'+esc(s.id)+'"><span>'+(status?'<i class="dot '+(status==='执行中'?'on':'bad')+'" role="img" aria-label="'+status+'"></i> ':'')+(pref(s).pinned?icon('pin'):'')+esc(name)+'</span><small>'+esc(detail)+'</small></button><button class="organize" data-organize="'+esc(s.id)+'" aria-label="整理对话">•••</button></div>')
+      devices.get(key).buttons.push('<div class="threadRow"'+(depth?' style="padding-left:'+Math.min(depth*13,52)+'px"':'')+'>'+toggle+'<button class="thread '+(active===s.id?'chosen':'')+'" title="'+esc(hint)+'" data-rank="'+rank+'" data-session="'+esc(s.id)+'"><span>'+(status?'<i class="dot '+(status==='执行中'?'on':status==='已完成'?'finished':'bad')+'" role="img" aria-label="'+status+'"></i> ':'')+(note?'<em class="activityMark '+note.state+'">'+(note.state==='done'?'完成':'异常')+'</em>':'')+(pref(s).pinned?icon('pin'):'')+esc(name)+'</span><small>'+esc(detail)+'</small></button><button class="organize" data-organize="'+esc(s.id)+'" aria-label="整理对话">•••</button></div>')
     })
     lastActive=active
     if(!query&&!archived){
@@ -3845,6 +3853,8 @@ const dispatch = (() => {
         historyList()
       }
       pending=task;readingSession=false;readError='';state()
+      alerts?.viewed()
+      if(changed&&!tasks.length&&!initial)alerts?.sync()
       pollTimer=setTimeout(()=>read(epoch),task.task_id?1400:8500)
     }catch(e){
       if(epoch!==turn)return
