@@ -638,3 +638,55 @@ dialog.quietDialog{width:min(570px,94vw);max-height:88dvh;margin:auto;padding:22
  #activityPanel button{min-height:44px}
  .activityFilters{gap:0!important}
 }
+
+/* Project steward */
+.stewardEntry{display:flex;width:100%;background:var(--tint);color:var(--accent);padding:14px;margin:18px 0;justify-content:flex-start}
+.stewardEntry span{font-size:13px}
+.stewardEntry svg:last-child{margin-left:auto}
+.steward{max-width:790px;margin:0 auto 52px;overflow-wrap:anywhere}
+.steward button{color:var(--accent);font-size:14px;min-height:38px}
+.steward .primary{color:#fff;background:#087962;padding:9px 18px}
+.steward small,.stHint{color:var(--sub);font-size:13px;line-height:1.6}
+.steward .stWarn{color:var(--warn)}
+.steward .stGood{color:var(--accent)}
+.stTop,.stBar,.stRow,.stRow label,.stReview,.stResults label{display:flex;align-items:center;gap:10px;min-width:0}
+.stTop,.stBar,.stRow,.stReview{justify-content:space-between}
+.stTop{margin:18px 0 10px}
+.stTop:first-child{margin-top:0}
+.stTop h1,.stTop h2{margin:0}
+.stTop h1{font-size:22px}
+.steward h2{font-size:16px}
+.stCompose{border:1px solid var(--line);border-radius:16px;padding:14px}
+.stCompose:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px #08796212}
+.stCompose textarea{height:100px;display:block;width:100%;padding:2px 4px;resize:vertical;border:none;background:transparent;color:var(--ink);font:inherit;font-size:16px;line-height:1.65;outline:none}
+.steward select{max-width:100%;min-width:0;min-height:36px;border:1px solid var(--line);border-radius:9px;padding:6px 10px;background:var(--wash);color:var(--ink);text-overflow:ellipsis;font:inherit;font-size:13px}
+.steward input[type=checkbox]{width:18px;height:18px;flex:none;accent-color:var(--accent);margin:0}
+.stTools{justify-content:flex-start;flex-wrap:wrap;gap:4px;margin-bottom:6px}
+.stTools select{margin-left:auto}
+.stRow,.stReview,.stResults article,.stHistory button{border-top:1px solid var(--line);padding:14px 2px}
+.stRow label,.stResults label{cursor:pointer;flex:1}
+.stRow small,.stHint{display:block;margin-top:4px}
+.stRow select{width:50%}
+.stSummary{background:var(--wash);padding:18px;border-radius:14px;margin:14px 0}
+.stProgress progress{display:block;accent-color:var(--accent);width:100%;height:9px;margin:16px 0 6px}
+.stSummary p,.stResults p{white-space:pre-wrap;line-height:1.7;margin:8px 0}
+.stResults .stTop{margin:0}
+.stResults article>button{padding-left:0}
+.stReview small{max-width:58%}
+.stHistory{margin-top:32px}
+.stHistory button{width:100%;border-radius:0;text-align:left;justify-content:space-between;color:var(--ink)}
+.stHistory span{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.stSubmit{width:100%}
+@media(max-width:720px){
+ .steward .stTop h1{font-size:19px}
+ .steward button,.steward select{min-height:44px}
+ .stCompose{padding:10px}
+ .stCompose .primary{padding:8px 12px}
+ .stRow{flex-direction:column;align-items:stretch;gap:8px}
+ .stRow select{margin-left:28px;width:calc(100% - 28px)}
+ .stTools button{font-size:13px;padding:4px 6px}
+ .stTools select{max-width:105px}
+ .stReview{display:block}
+ .stReview small{display:block;max-width:none}
+ .stBar{gap:4px}
+}

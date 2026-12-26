@@ -32,6 +32,27 @@ class Steward(unittest.TestCase):
                       text='麻烦帮我检查一下',draft='我明天给你确认',created=clock-30)
         self.snap['items']=[self.row]
 
+    def test_project_review(self):
+        owner='00000000-0000-0000-0000-000000000001'
+        self.bot.cfg['owner']=owner
+        with patch.dict('os.environ',XDG_CONFIG_HOME=str(self.home)):
+            info={}
+            goal='调研各个产品，给出新思路'
+            answer=self.bot.answer('项目管家 '+goal,self.snap,info=info)
+            kind,body=app['owner_payload'](answer,info)
+            self.assertEqual(kind,'interactive')
+            url=body['elements'][-1]['actions'][0]['url']
+            self.assertTrue(url.endswith('#steward/draft-'+info['ticket']))
+            self.assertNotIn(goal,json.dumps(body,ensure_ascii=False))
+            file=self.home/'easyfleet/steward/drafts'/mod['digest'](owner+'.'+info['ticket'])
+            self.assertEqual(file.read_text(),goal)
+            self.assertEqual(file.stat().st_mode & 0o777,0o600)
+            self.bot.consult.assert_not_called()
+            self.assertIsNone(mod['project_draft'](self.bot,'调研某个项目',{},re.compile('secret')))
+            self.assertIn('敏感',mod['project_draft'](self.bot,'所有项目 secret',{},re.compile('secret')))
+            with patch.dict(mod,project_draft=Mock(side_effect=AssertionError('not a direct message'))):
+                self.bot.answer('好的',self.snap,plain_turn=False)
+
     def boot(self):
         self.bot=app['Assistant'](self.relay,self.home,peer['save'])
         self.bot.send=Mock(return_value='om_card')

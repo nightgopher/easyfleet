@@ -153,7 +153,7 @@ multica --profile easyfleet runtime profile create --runtime-type pi --command-n
 
 #### 会话记忆和业务分流
 
-- 外层网关也需允许 `/inbox.js`。若网关保留旧静态资源白名单，发布时在临时目录将 `web/inbox.js`、`web/desk.js`、`web/alerts.js` 和 `web/dispatch.js` 按顺序用换行和分号分隔，拼成单个 `dispatch.js`，并在发布版首页移除前三个独立脚本标签。保留源码的拆分结构。检查 HTTPS 首页引用的所有脚本和跨域桥接文件，仅检查本机套接字会漏掉外层 404。
+- 外层网关也需允许 `/inbox.js`。若网关保留旧静态资源白名单，发布时在临时目录将 `web/inbox.js`、`web/desk.js`、`web/steward.js`、`web/alerts.js` 和 `web/dispatch.js` 按顺序用换行和分号分隔，拼成单个 `dispatch.js`，并在发布版首页移除前四个独立脚本标签。保留源码的拆分结构。检查 HTTPS 首页引用的所有脚本和跨域桥接文件，仅检查本机套接字会漏掉外层 404。
 - Mini 可从工作台服务的环境配置中只取 `FLEET_ROUTER_URL` 和 `FLEET_ROUTER_KEY_FILE` 两行，保存到权限 0600 的 `~/.config/easyfleet/inbox-router.env`。在用户单元 `easyfleet-meetings.service.d/30-inbox.conf` 的 `[Service]` 下指定 `EnvironmentFile=%h/.config/easyfleet/inbox-router.env`，重载单元并在空闲时重启。分类器在清理子进程环境前只保留这两个设置。修改工作台路由地址或密钥路径时同步更新该文件。
 
 - Mini 和 Alice 两端都要把 `inbox_work.py`、`inbox_history.py` 与 `feishu_inbox.py` 放在同一目录。升级前先暂停并确认没有发送中的消息。先更新 Mini 的专家服务、工作台和网关，再更新 Alice。新版 Alice 使用 `brief` 取得同一会话的背景，旧 Mini 无法处理。回退也要成套进行。
@@ -457,3 +457,12 @@ Mini 需同时部署 `meter_tools.ts`、`meter_pi.py`、`meter_knowledge.py`、`
 工作台跟踪成功提交的任务，也会在同步时补录可见的进行中任务。仅在任务离开执行和排队列表、找到同一任务的回复或失败记录后提醒。已有的历史结果不会批量推送。系统推送通过浏览器厂商的 HTTPS 服务传递加密的状态和标识符，正文和标题不进入推送。默认仅在工作台内查看。每台设备需单独开通，关闭时仅移除当前订阅。
 
 开启系统通知后，服务在内存中沿用提交或同步时的登录会话，最多跟踪每个任务 24 小时。登录过期或服务重启后需重新打开工作台同步。推送服务不可用时可从站内列表查看结果。发布后按[手机端验收说明](ui/notifications/README.md)测试。回退时同步恢复服务与静态资源，保留私有状态目录。
+
+## 项目管家
+
+同步更新 workbench、app.js、pwa.js、dispatch.css、dispatch.js、steward.js 和首页。使用合并脚本的网关沿用上文顺序和原首页。飞书入口使用同机的 inbox_assistant.py 和 inbox_steward.py，确认会议与专家服务空闲后再重启。在已绑定且启用管家的本人私聊中发「项目管家 调研同类产品的新思路」，卡片打开工作台草稿。服务使用相同的用户配置目录，网页和飞书绑定账号必须一致。无需新增模型凭据或给其他设备开放服务。
+
+- 默认选择本人创建或成员列表包含本人的未归档项目。成员、资源、设备、模型或会话校验未通过时跳过对应项目。只提供本人在线、无自定义指令、参数及环境的私有原生预设。关联本地目录时匹配目标设备。只有资料的项目支持调研。
+- 先预览，确认一次才派发。每批最多 100 个项目，服务最多用三分钟提交各项，提交成功后的执行时间由各 Agent 管理。执行范围写入任务说明，底层工具权限仍由 Agent 和设备控制。需要限制写入权限时使用受限执行环境。
+- 服务端按账号和工作区在用户配置目录 easyfleet/steward 下保存批次目标和会话定位信息，结果按需从原会话读取。飞书草稿 30 分钟后不可打开，下次生成草稿时清理过期文件。勿提交或公开此目录。批次提交中断时先核对原会话，结果未知的任务不会自动重发。客户端展示最近 30 批，项目组和选用的 Agent 按账号和工作区保存在本机浏览器。
+- 回退时恢复二进制、静态资源及两个飞书模块，仍在运行的已派发任务独立于页面。见[项目管家验收记录](ui/steward/README.md)。

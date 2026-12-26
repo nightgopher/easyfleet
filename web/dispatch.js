@@ -2017,7 +2017,7 @@ const dispatch = (() => {
   async function init(){
     try{user=await call('/me')}catch(e){if(e.status===404&&!window.fleetApiOrigin)return;problem=e.message}
     enabled=true
-    pages={overview:pages.overview,agent:['智能对话','messages-square'],projects:['项目空间','database'],library:['知识库','book'],meetings:['会议专家','list-checks'],roles:['专家中心','panels-top-left'],automation:['自动化中心','clock-3'],chat:['历史诊断','messages-square'],devices:pages.devices,tasks:['历史诊断','list-checks']}
+    pages={overview:pages.overview,agent:['智能对话','messages-square'],steward:['项目管家','send-horizontal'],projects:['项目空间','database'],library:['知识库','book'],meetings:['会议专家','list-checks'],roles:['专家中心','panels-top-left'],automation:['自动化中心','clock-3'],chat:['历史诊断','messages-square'],devices:pages.devices,tasks:['历史诊断','list-checks']}
     if(problem)return
     try{
       workspace=(await call('/workspaces')).find(w=>w.slug==='easyfleet')
@@ -4614,5 +4614,18 @@ const dispatch = (() => {
       }
     })
   }
-  return {automationPage,libraryPage,meetingPage,expertCenter,expertChat,dashboard,syncWork,prepare,init,open,leave,projectPage,badge,renderContext,history:historyList,get enabled(){return enabled}}
+  function stewardPage(key){
+    if(!user?.id||!workspace||!window.fleetSteward){view.textContent='请刷新工作台并检查登录状态';return}
+    window.fleetSteward({
+      key,owner:user.id,space:workspace.id,
+      request:body=>call('/steward',{...body,owner:user.id,space:workspace.id}),
+      recent:pid=>sessions.find(s=>s.project_id===pid&&s.creator_id===user.id)?.agent_id,
+      open:async sid=>{
+        if(!chat(sid))await inventory()
+        if(!chat(sid))throw Error('会话暂不可用，请稍后再试')
+        go('agent',sid)
+      }
+    })
+  }
+  return {stewardPage,automationPage,libraryPage,meetingPage,expertCenter,expertChat,dashboard,syncWork,prepare,init,open,leave,projectPage,badge,renderContext,history:historyList,get enabled(){return enabled}}
 })()
