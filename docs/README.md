@@ -10,3 +10,5 @@
 | 版本发布 | [版本与发布](RELEASING.md) | GitHub Actions 自动发版、`.deb` 打包、macOS Universal `.dmg` 签名与 Apple 公证 |
 | 更新记录 | [CHANGELOG](../CHANGELOG.md) | 各版本功能与修复记录 |
 | 设计文档 | [DESIGN.md](../DESIGN.md) / [PRODUCT.md](../PRODUCT.md) | 视觉规范、交互约束与产品定位 |
+
+项目任务、会话分叉、设备接入与局域网资料同步见[项目工作台](project-workbench.md)。

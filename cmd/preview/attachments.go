@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -29,7 +30,7 @@ const (
 )
 
 var (
-	attachmentPath = regexp.MustCompile("^/dispatch/(chat/sessions/([a-zA-Z0-9-]+)/upload|attachments/([a-zA-Z0-9-]+)/image)$")
+	attachmentPath = regexp.MustCompile("^/dispatch/(chat/sessions/([a-zA-Z0-9-]+)/upload|attachments/([a-zA-Z0-9-]+)/(image|text))$")
 	uploadIDRe     = regexp.MustCompile("^[a-zA-Z0-9-]{8,64}$")
 )
 
@@ -141,6 +142,15 @@ func attachmentRequest(w http.ResponseWriter, r *http.Request, mc http.Handler, 
 		return true
 	}
 	b := rec.body.Bytes()
+	if match[4] == "text" {
+		if rec.overflow || len(b) > 256<<10 || !utf8.Valid(b) || bytes.IndexByte(b, 0) >= 0 {
+			w.WriteHeader(415)
+			return true
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		jsonReply(w, map[string]string{"text": string(b)})
+		return true
+	}
 	mime := http.DetectContentType(b)
 	if rec.overflow || !imageType(mime) {
 		http.Error(w, "invalid image", 415)
