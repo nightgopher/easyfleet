@@ -210,7 +210,7 @@
 .reply .bubble>:last-child{margin-bottom:0}
 .reply .bubble :is(ul,ol){padding-left:1.55em}
 .reply .bubble blockquote{padding-left:12px;border-left:3px solid #a4ccbe;color:var(--sub)}
-.reply .bubble a{color:#067560;text-decoration:underline}
+.reply .bubble a{display:inline;padding:0;color:#067560;text-decoration:underline}
 .reply .bubble code{font: .91em/1.55 ui-monospace,monospace;border-radius:4px;background:#edf4f1;padding:2px 4px}
 .reply .bubble pre,.tableScroll,.graph{overflow:auto;max-width:100%}
 .reply .bubble pre{padding:10px 14px;white-space:pre;background:#f5f8f7}

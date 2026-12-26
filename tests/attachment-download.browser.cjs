@@ -10,7 +10,18 @@ const path=require('node:path')
   const origin='https://multica.test',filename='EasyFleet-Mac-Offline.zip',id='aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
   const zip=Buffer.from('504b0506'+'00'.repeat(18),'hex')
   const link=origin+'/api/attachments/'+id+'/download'
-  const messages=[{role:'assistant',content:'[普通下载链接]('+link+')',created_at:'2026-12-01T00:00:00Z',attachments:[
+  const home='http://127.0.0.1:8766/',docs=home+'docs',local='http://localhost:8766/docs?x=1&y=2#info'
+  const long='https://example.test/'+ 'a'.repeat(120)
+  const content=[
+    '[普通下载链接]('+link+')',
+    '- **访问地址**：'+home+' （接口页：'+docs+'）',
+    '- 参考：'+local+'，或 '+long+'。',
+    '',
+    '`'+home+'`',
+    '```sh','curl '+docs,'```',
+    'example.test a@example.test //example.test ftp://example.test file:///tmp/x javascript:alert(1)'
+  ].join('\n')
+  const messages=[{role:'assistant',content,created_at:'2026-12-01T00:00:00Z',attachments:[
     {filename,id,url:'https://other.test/invalid'},{filename:'超长文件名'.repeat(15)+'.pdf',id:'pdf-1'},
     {filename:'<img onerror="bad()">.txt',id:'../bad'},{filename:'无编号.csv'},{filename:'照片.png',id:'img1'}]}]
   const errors=[]
@@ -41,6 +52,10 @@ const path=require('node:path')
   assert.equal(await page.locator('.reply [onerror]').count(),0)
   assert.equal(await page.locator('.reply [data-photo=img1]').count(),1)
   assert.equal(await card.getAttribute('href'),link)
+  const anchors=page.locator('.reply .bubble a')
+  assert.deepEqual(await anchors.evaluateAll(nodes=>nodes.map(n=>n.getAttribute('href'))),[link,home,docs,local,long])
+  assert.ok(await anchors.evaluateAll(nodes=>nodes.every(n=>n.target==='_blank'&&n.relList.contains('noopener')&&n.relList.contains('noreferrer'))))
+  assert.equal(await page.locator('.reply code a').count(),0)
   assert.equal(downloads,0)
   for(const width of [320,360,390,1280]){
     await page.setViewportSize({width,height:800})
