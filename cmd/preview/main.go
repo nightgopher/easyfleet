@@ -39,7 +39,7 @@ func proxy(raw string, fleet bool) http.Handler {
 	return &httputil.ReverseProxy{Rewrite: func(p *httputil.ProxyRequest) {
 		p.SetURL(u)
 		p.Out.Header = make(http.Header)
-		if p.In.Method == "POST" || p.In.Method == "PUT" {
+		if p.In.Method == "POST" || p.In.Method == "PUT" || p.In.Method == "PATCH" {
 			if p.In.URL.Path == "/dispatch/upload-file" {
 				p.Out.Header.Set("Content-Type", p.In.Header.Get("Content-Type"))
 			} else {
@@ -77,7 +77,7 @@ func proxy(raw string, fleet bool) http.Handler {
 }
 func workbenchAsset(path string) bool {
 	switch path {
-	case "/", "/easyfleet-network.py", "/easyfleet-mac.zip", "/rich.js", "/diagram.min.js", "/format.min.js", "/format.LICENSE.txt", "/logo.svg", "/app.js", "/icons.js", "/style.css", "/connect.js", "/fleet-config.js", "/inbox.js", "/dispatch.js", "/dispatch.css", "/mobile.css", "/pwa.js", "/sw.js", "/manifest.webmanifest", "/icon-180.png", "/icon-192.png", "/icon-512.png", "/icon-maskable.png":
+	case "/", "/easyfleet-network.py", "/easyfleet-mac.zip", "/rich.js", "/diagram.min.js", "/format.min.js", "/format.LICENSE.txt", "/logo.svg", "/app.js", "/icons.js", "/style.css", "/connect.js", "/fleet-config.js", "/inbox.js", "/desk.js", "/dispatch.js", "/dispatch.css", "/mobile.css", "/pwa.js", "/sw.js", "/manifest.webmanifest", "/icon-180.png", "/icon-192.png", "/icon-512.png", "/icon-maskable.png":
 		return true
 	}
 	return false
@@ -98,8 +98,17 @@ func handler(mc, fleet, static http.Handler) http.Handler {
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, 128<<10)
 		switch {
+		case get && strings.HasPrefix(path, "/dispatch/autopilots"):
+			automationRead(w, r, mc, strings.TrimPrefix(path, "/dispatch"))
+			return
+		case post && path == "/dispatch/automation":
+			automationAction(w, r, mc)
+			return
 		case path == "/dispatch/project-action" && post:
 			projectAction(w, r, mc, localGrant)
+			return
+		case path == "/dispatch/desk" && (post || get):
+			desk(w, r, mc)
 			return
 		case path == "/dispatch/threads":
 			threads(w, r, mc)

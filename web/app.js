@@ -122,6 +122,72 @@ function linuxConfig(peer){
  document.body.append(dialog)
  dialog.showModal()
 }
+// Generate an inspectable command. SSH keys and interactive login stay on the Macs.
+function dispatchSetup(d){
+ if(!d?.Access||!validPeer(d.ID)||d.Access.unknown)return
+ const box=document.createElement('dialog')
+ box.className='sheet'
+ const ready=d.Access.services.includes('multica')
+ box.innerHTML='<div class="sheetTop"><h2>接入调度 · '+esc(d.Name)+'</h2><button>关闭</button></div>'+
+   '<p>在已授权的管理 Mac 上操作。使用你自己的 SSH 别名和普通用户，首次连接请先核验主机身份。</p>'+
+   '<h3>1　检查网络</h3><p>'+(ready?'上次已配置 Multica，实际连通性在下一步检查。':'请在配置访问中勾选 Multica 并执行配置命令。')+'</p>'+
+   '<button data-access>配置访问</button><h3>2　从管理 Mac 连接 Linux</h3>'+
+   '<div class="deskForm"><label>SSH 目标<input placeholder="用户名@服务器 或 SSH 别名" autocomplete="off"></label>'+
+   '<select aria-label="接入操作"><option value="check">检测设备身份、网络和已安装的工具</option><option value="register">安装缺失的 Multica CLI 并登录</option><option value="status">核对工作区和执行端状态</option></select>'+
+   '<pre class="deskPreview"></pre><button class="primary" disabled>复制到管理机终端</button></div>'+
+   '<p>注册前请先在目标账号安装并登录所需的 AI 工具。注册将允许此账号接收任务。终端如提示 SSH 隧道，请按提示在 Mac 打开登录页。</p>'+
+   '<h3>3　验证调度</h3><p>刷新设备中心，核对「已接入调度」。先新建临时会话，手动选择这台设备，要求只读返回主机名和当前目录。项目目录需另行关联。</p>'
+ box.querySelector('button').onclick=()=>box.close()
+ box.querySelector('[data-access]').onclick=()=>{box.close();linuxConfig(d.ID)}
+ const field=box.querySelector('input'),select=box.querySelector('select'),preview=box.querySelector('pre'),copy=box.querySelector('.primary')
+ select.options[1].disabled=!ready
+ function update(){
+  const remote=field.value.trim()
+  copy.disabled=true;copy.textContent='复制到管理机终端';preview.textContent=''
+  if(!/^(?:[a-zA-Z0-9_][\w.-]{0,63}@)?[a-zA-Z0-9][\w.-]{0,180}$/.test(remote))return
+  const pre=`set -eu
+test "$(id -u)" -ne 0 || { echo "请使用非 root 账号"; exit 1; }
+test "$(tailscale status --json | python3 -c 'import json,sys;print(json.load(sys.stdin)["Self"]["ID"])')" = "${d.ID}" || { echo "设备 ID 不匹配"; exit 1; }
+export PATH="$HOME/.local/bin:$HOME/.local/share/multica:$PATH"
+server=https://multica.hwj123hwj.asia:17443
+python3 -c 'import socket,ssl;ssl.create_default_context().wrap_socket(socket.create_connection(("multica.hwj123hwj.asia",17443),8),server_hostname="multica.hwj123hwj.asia").close()'
+`
+  const commands={
+   check:'hostname; for tool in multica codex claude opencode; do command -v "$tool" || echo "$tool 未找到"; done',
+   status:'multica workspace list --profile easyfleet && multica daemon status --profile easyfleet',
+   register:`if ! command -v multica >/dev/null; then
+ case "$(uname -m)" in
+ x86_64) arch=amd64; digest=5382dd62b7ac39fd614d867bab963f8c2ddb9042ef889fd6c8e479be2fbb1b6e;;
+ aarch64) arch=arm64; digest=ec168832fca4c5bdfaea9bf5bd31fbd81052e03f75747e824b6e3bfe739998d3;;
+ *) exit 1;; esac
+ umask 077
+ mkdir -p "$HOME/.local/bin"
+ tmp=$(mktemp -d "$HOME/.local/bin/.fleet.XXXXXXXX")
+ trap 'rm -f "$tmp/cli.tgz" "$tmp/multica"; rmdir "$tmp"' EXIT
+ curl --proto '=https' --proto-redir '=https' -fsSL --max-time 120 "https://github.com/multica-ai/multica/releases/download/v0.15.1/multica-cli-0.15.1-linux-$arch.tar.gz" -o "$tmp/cli.tgz"
+ echo "$digest  $tmp/cli.tgz" | sha256sum -c -
+ tar -xOzf "$tmp/cli.tgz" multica > "$tmp/multica"
+ mkdir -p "$HOME/.local/bin"
+ chmod 700 "$tmp/multica"
+ ln -T "$tmp/multica" "$HOME/.local/bin/multica"
+fi
+if [ -d "$HOME/.multica/profiles/easyfleet" ]; then
+ echo "已有配置，请核对原有账号和服务地址，不重复注册"; multica daemon status --profile easyfleet
+else
+ multica setup self-host --profile easyfleet --server-url "$server" --app-url "$server"
+ multica daemon status --profile easyfleet
+fi`
+  }
+  preview.textContent='ssh -t -o StrictHostKeyChecking=yes '+remote+" '"+
+    (pre+commands[select.value]).replaceAll("'","'\\''")+"'"
+  copy.disabled=false
+ }
+ field.oninput=select.onchange=update
+ copy.onclick=async()=>{try{await navigator.clipboard.writeText(preview.textContent);copy.textContent='已复制，尚未执行'}catch{copy.textContent='请手动复制上方命令'}}
+ box.onclose=()=>box.remove()
+ document.body.append(box);box.showModal()
+}
+
 function networkSetup(open){
  return (window.fleetApiOrigin?'<div id="entryActions"><button type="button" data-pair>确认新设备登录</button>'+(monitorDenied?'':'<button type="button" class="primary" data-enroll>＋ 邀请与审批</button>')+'<a href="/easyfleet-mac.zip" download>下载 Mac 接入助手</a></div>':'')+
   '<details id="networkSetup" '+(open?'open':'')+'><summary>新设备接入 · Linux / Mac</summary>'+
@@ -272,6 +338,7 @@ function detail(d){
  const size=b=>b.Total?gb(b.Used)+' / '+gb(b.Total):'未知'
  view.innerHTML='<button data-go="devices">'+icon('arrow-left')+'所有设备</button><div class="section stats"><div><h1>'+esc(d.Name)+'</h1><p>'+dot(d.Online)+' '+(d.Online?'在线':'离线')+' · '+esc(d.Info.OSVersion||os(d))+'</p></div><button data-ask="'+esc(d.ID)+'" class="primary">'+icon('messages-square')+'分析这台设备的指标</button></div><div class="box">'+meters(d)+(m?stat('内存已用 / 总量',size(m.Memory))+stat('磁盘已用 / 总量',size(m.Disk))+stat('剩余磁盘',gb(m.Disk.Total-m.Disk.Used))+stat('运行时间',Math.floor(m.Uptime/86400)+' 天 '+Math.floor(m.Uptime%86400/3600)+' 小时')+stat('采样时间',clock(m.At)):'')+'</div><div class="section"><h2>最近一小时</h2></div><div id="history" class="grid"></div>'
  if(d.Access) view.querySelector('.section.stats').insertAdjacentHTML('afterend','<div class="section stats"><p>'+esc(accessSummary(d))+'</p>'+(d.Access.unknown?'':'<button class="primary" data-linux-config="'+esc(d.ID)+'">配置访问</button>')+'</div>')
+ if(d.Access&&!d.Access.unknown&&validPeer(d.ID))view.querySelector('.section.stats').insertAdjacentHTML('afterend','<button class="primary" data-setup-peer="'+esc(d.ID)+'">接入调度 · 管理 Mac</button>')
  if(chartID!==d.ID){chartID=d.ID;chart=null;getHistory(d.ID)}
  charts()
 }
@@ -285,6 +352,7 @@ function display(){
  if(page==='projects')return dispatch.projectPage()
  if(page==='meetings')return dispatch.meetingPage(id)
  if(page==='roles')return dispatch.expertCenter(id)
+ if(page==='automation')return dispatch.automationPage()
  if(page==='chat')archive()
  else if(page==='tasks')taskpage()
  else if(!snap)view.innerHTML=deviceWarning()+(page==='devices'?networkSetup($('#networkSetup')?.open):'')
@@ -317,7 +385,7 @@ async function refresh(){
    snap=next;devices=next.Devices;receivedAt=new Date();offline=false
  }catch{offline=true}
  reading=false;rail();sidebar()
- if(!page||['agent','library','projects','chat','roles','meetings'].includes(page))return
+ if(!page||['agent','library','projects','chat','roles','meetings','automation'].includes(page))return
  display()
  if(chartID&&!offline)getHistory(chartID)
 }
@@ -405,6 +473,7 @@ document.addEventListener('keydown',e=>{
 document.onclick=e=>{
  let btn=e.target.closest('button');if(!btn)return
  let a=btn.dataset
+ if('setupPeer'in a)return dispatchSetup(device(a.setupPeer))
  if('linuxConfig'in a)return linuxConfig(a.linuxConfig)
  if('linuxJoin'in a){
   const fallback=()=>{const el=$('#linuxJoinText');if(el)el.hidden=false}

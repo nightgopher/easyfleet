@@ -210,7 +210,7 @@
 .reply .bubble>:last-child{margin-bottom:0}
 .reply .bubble :is(ul,ol){padding-left:1.55em}
 .reply .bubble blockquote{padding-left:12px;border-left:3px solid #a4ccbe;color:var(--sub)}
-.reply .bubble a{color:#067560;text-decoration:underline}
+.reply .bubble a{display:inline;padding:0;color:#067560;text-decoration:underline}
 .reply .bubble code{font: .91em/1.55 ui-monospace,monospace;border-radius:4px;background:#edf4f1;padding:2px 4px}
 .reply .bubble pre,.tableScroll,.graph{overflow:auto;max-width:100%}
 .reply .bubble pre{padding:10px 14px;white-space:pre;background:#f5f8f7}
@@ -471,3 +471,110 @@ dialog.quietDialog{width:min(570px,94vw);max-height:88dvh;margin:auto;padding:22
   #inboxPage #workFilter{margin-left:0}
   #memoryFields .delivery{grid-template-columns:1fr;gap:0}
 }
+
+/* Project history and local, reversible organization */
+#batchTidy{font-size:12px;white-space:nowrap;padding:7px 5px;color:var(--sub)}
+#sidebar #recent button.threadMore{font-size:12px;font-weight:500;gap:6px;padding:7px 9px;color:var(--accent)}
+#recent button.threadMore svg{width:14px;height:14px}
+.tidyList{max-height:42dvh;overflow:auto;margin-bottom:12px;overscroll-behavior:contain}
+.tidyList label{display:flex;align-items:center;gap:10px;margin:0;padding:10px 4px;border-bottom:1px solid var(--line);font-weight:500;cursor:pointer}
+.tidyList label:has(:checked){background:var(--tint)}
+.tidyList input{flex:none;accent-color:var(--accent);width:17px;height:17px}
+.tidyFilters,.autoPair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.tidyFilters select,.autoPair label{min-width:0}
+
+/* Multica automation center */
+.autoPage{max-width:1030px;margin:auto;overflow-wrap:anywhere}
+.autoPage .primary,.autoDialog .primary{padding:10px 16px}
+.autoGrid{display:grid;grid-template-columns:minmax(0,2.3fr) 1fr 1.25fr 1fr;gap:16px;align-items:center;text-align:left;width:100%;padding:15px 16px;border-radius:0;border-bottom:1px solid var(--line)}
+.autoGrid small{margin-top:4px}
+.autoGrid i{display:none}
+.autoLabels{color:var(--sub);font-size:12px;padding-block:10px}
+.autoList{margin-top:18px;max-height:42dvh;overflow:auto}
+.autoList button[aria-pressed=true]{background:var(--tint);color:var(--ink);border-color:transparent;border-radius:10px}
+.autoList button:focus-visible{outline-offset:-2px}
+.autoState{display:flex;align-items:center;gap:7px;font-size:13px}
+.autoState .dot{position:static;margin:0}
+.autoDetail{margin-top:30px}
+.autoHeading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin:24px 0 12px}
+.autoHeading .roleActions{gap:4px}
+.autoDetail :is(button,a,summary){font-size:13px;color:var(--accent);cursor:pointer}
+.autoDetail a svg{width:14px}
+.autoDetail [data-change=delete],.autoWarn{color:var(--warn)}
+.autoDetail dl{display:grid;grid-template-columns:auto 1fr;gap:12px 24px;margin:18px 0}
+.autoDetail dt{color:var(--sub)}
+.autoDetail dd{margin:0}
+.autoDetail dd button{padding:0 10px}
+.autoDetail details{border-block:1px solid var(--line);padding:12px 0}
+.autoDetail pre{white-space:pre-wrap;font:inherit;max-height:40dvh;overflow:auto;background:var(--wash);padding:14px}
+.runEntry{border-top:1px solid var(--line);padding:12px 0}
+.runEntry details{border:0}
+.autoDialog form label{display:block;margin:10px 0 0}
+.autoDialog form input{display:block;width:100%;min-width:0;margin:6px 0;padding:9px 12px;background:var(--surface);color:var(--ink);font:inherit;font-weight:400;border:1px solid var(--edge);border-radius:10px}
+.autoDialog .roleActions{justify-content:flex-end;margin-top:16px}
+.autoDialog .autoPhrase{display:flex;align-items:center;gap:6px}
+.autoPhrase button{flex:none;color:var(--accent)}
+.autoDialog .autoPreview{color:var(--accent);margin:4px 0 10px}
+.autoDialog [role=status]{color:var(--warn);margin-top:10px}
+@media(max-width:760px){
+ .autoGrid{grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;padding:12px}
+ .autoGrid span:nth-child(n+3){font-size:12px;color:var(--sub)}
+ .autoGrid i{display:inline;font-style:normal}
+ .autoLabels{display:none}
+ .autoDetail dl{gap:10px 15px}
+ .autoHeading .roleActions{justify-content:space-between;width:100%}
+ .autoDetail button,#batchTidy,#sidebar #recent button.threadMore{min-height:40px}
+ .autoDialog form input{font-size:16px}
+}
+#view .autoPage .section button.primary,.autoDialog button.primary{color:white;background:#087962}
+#view .autoPage .section button.primary:hover,.autoDialog button.primary:hover{background:#075c4d}
+.autoGrid .autoState i{display:inline-block}
+.autoDialog form{border:0;padding:0}
+.autoDialog form label{font-size:13px}
+.autoDialog form :is(textarea,select,input){padding:7px 10px;margin-block:4px;min-height:38px}
+.autoDialog form .roleActions{position:sticky;bottom:-22px;background:var(--surface);padding-block:10px;z-index:1}
+.autoDialog .section{margin-bottom:10px}
+.autoDialog .autoPair{gap:10px}
+.autoDialog [data-cancel]{color:var(--sub)}
+@media(max-width:600px){
+ dialog.autoDialog{padding:15px;max-height:93dvh}
+ .autoDialog form .roleActions{bottom:-15px}
+ .autoDialog .autoPair{grid-template-columns:minmax(0,2fr) minmax(0,3fr)}
+}
+
+/* Keep the project inspector aligned with the existing rail. */
+#rail:has(#projectPanel) .railhead{gap:3px;padding:0 12px}
+.railhead button[data-panel]{flex:1;min-height:34px;font-size:13px;white-space:nowrap;color:var(--sub)}
+.railhead [data-panel][aria-pressed=true],#projectPanel button:hover{background:#0e9c7c18;color:var(--accent)}
+#projectPanel{font-size:13px;line-height:1.6;overflow-wrap:anywhere}
+#projectPanel button,#projectPanel a{color:var(--accent);padding:5px 7px;text-align:left;justify-content:start}
+#projectPanel .primary{color:white;background:#067560;padding:8px 13px}
+#projectPanel a:hover{text-decoration:underline}
+.deskBar,.deskTools{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px}
+.deskBar button:first-child{font-weight:600;max-width:100%;overflow-wrap:anywhere}
+.deskTools:not(:empty),.deskBar{margin-bottom:9px}
+.deskRow,.deskJobs,.deskFiles{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:13px 0;border-bottom:1px solid var(--line)}
+#projectPanel .deskRow a{display:block;color:inherit;font-weight:600;font-size:14px;padding:0}
+#projectPanel .deskRow button{padding:3px 0}
+.deskEmpty{border:1px dashed var(--line);border-radius:12px;padding:18px;margin:15px 0}
+.deskEmpty p,.deskRow small,#projectPanel small{color:var(--sub)}
+.deskForm{display:grid;gap:14px;padding:10px 0;min-width:0}
+.deskForm label{display:grid;gap:6px;font-size:14px}
+.deskForm :is(textarea,select,input:not([type=checkbox])),.deskItems input{width:100%;border:1px solid var(--line);background:transparent;color:inherit;padding:9px;border-radius:9px;box-sizing:border-box;font:inherit}
+.deskForm textarea,.deskPreview{white-space:pre-wrap;overflow-wrap:anywhere;max-height:50vh;overflow:auto;line-height:1.6}
+.deskForm label:has(input[type=checkbox]){display:flex;align-items:center;padding:6px;cursor:pointer}
+.deskForm input[type=checkbox]{width:17px;height:17px;accent-color:var(--accent)}
+.deskChoices{max-height:170px;overflow:auto}
+#recent .threadRow:has(.deskFold){display:grid;grid-template-columns:auto minmax(0,1fr) auto}
+#recent .deskFold{font-size:11px;padding:3px;min-width:27px;color:var(--accent);display:flex;align-items:center}
+#messages .meta :is([data-fork],[data-extract]){font-size:12px;color:var(--accent);padding:4px}
+#messages .meta{flex-wrap:wrap}
+.deskForm[hidden]{display:none}
+.deskChoices .deskRuntime{display:grid;gap:6px;grid-template-columns:minmax(0,1fr) minmax(100px,34%) auto;align-items:center;margin-bottom:6px}
+.deskRuntime button,.deskChoices button,.deskFile{color:var(--accent);font-size:13px}
+.deskChoices .deskRuntime label{margin:0;font-size:13px;line-height:1.35}
+.deskRuntime label input{flex-shrink:0}
+.deskChoices button{white-space:normal;overflow-wrap:anywhere;text-align:left;display:block}
+#projectPanel .deskTools button{font-size:12px;padding:4px 6px;background:#0c987610}
+.deskPreview{font-size:13px;padding:12px;background:#0c98760c;border-radius:10px;white-space:pre-wrap;overflow-wrap:anywhere}
+@media(max-width:540px){.deskChoices .deskRuntime{grid-template-columns:minmax(0,1fr) auto}.deskChoices .deskRuntime label{grid-column:1/-1}.deskForm label{margin-top:4px}}

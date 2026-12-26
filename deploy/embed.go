@@ -5,3 +5,6 @@ import _ "embed"
 
 //go:embed directories.py
 var DirectoryReader string
+
+//go:embed project_knowledge.py
+var ProjectKnowledge string

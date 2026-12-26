@@ -298,7 +298,7 @@ def decision_action(req, selected, catalog):
     commit = req["action"] == "commit"
     if commit:
         saved = _previews.get(req.get("ticket"))
-        if not saved or saved[1] != project:
+        if not saved or len(saved)!=8 or saved[1] != project:
             return dict(error="预览已失效，请核对文档后重新预览")
         _, _, ident, uid, path, rev, markdown, marker = saved
     else:
@@ -345,6 +345,82 @@ def decision_action(req, selected, catalog):
     return dict(error="未能核实写入结果，请重新预览核对原文。相同内容会自动去重")
 
 
+def publish_document(req, catalog):
+    """Create only. The server rechecks the private project's binding on both calls."""
+    import secrets
+    project, folder = req["project"], req.get("folder","")
+    if "/" not in folder or not any(x["folder"] and x["note"]==folder for x in catalog.values()):
+        return dict(error="请先关联此设备上可访问的 Quiet 项目子目录")
+    key, now = req.get("ticket",""), time.monotonic()
+    if key:
+        saved = _previews.get(key)
+        if not saved or len(saved)!=6 or saved[0]<now or saved[1:3] not in ((project,folder),[project,folder]):
+            return dict(error="预览已失效，请重新预览")
+        _,_,_,name,text,path = saved
+    else:
+        name, text = req.get("destination","").strip(), req.get("decision","").strip()
+        if not re.fullmatch(r'[^.\-\s/\\:\x00-\x1f][^/\\:\x00-\x1f]{0,89}',name) or len(name.encode())>225:
+            return dict(error="请填写简短的文档标题，不要包含路径")
+        if not text or len(text.encode())>13500 or "\0" in text:
+            return dict(error="请填写正文或精简至 13.5 KB 以内")
+        path = folder+"/"+name+".md"
+    if any(x["note"].casefold()==path.casefold() for x in catalog.values()):
+        return dict(error="同名文档已存在，请先在 Quiet 核对，不会覆盖或生成副本")
+    args = ["new",name,"--kind","md","--in",folder,"--md","-"]
+    dry = quiet(*args,"--dry-run",markdown=text)
+    if dry.get("committed") is not False or not dry.get("new") or dry["path"]!=path:
+        return dict(error="预览位置已变化，未写入")
+    if not key:
+        ticket = secrets.token_urlsafe(32)
+        if len(_previews)>=64:
+            del _previews[next(iter(_previews))]
+        _previews[ticket]=(now+300,project,folder,name,text,path)
+        return dict(ticket=ticket,path=path,markdown=text)
+    del _previews[key]
+    written = quiet(*args,markdown=text)
+    if written.get("committed") and written["path"]==path:
+        current = quiet("read",path)
+        if current["path"]==path and current["text"].strip()==text:
+            return dict(written=True,path=path,revision=current["rev"])
+    return dict(error="写入结果未核实，请检查 Quiet 后再操作")
+
+
+def message_source(request):
+    """Opt in on the reading Mac. A project can see only explicitly assigned group ids."""
+    from pathlib import Path
+    config = Path.home()/".config/easyfleet/product"/(request["project"]+".groups.json")
+    if not config.is_file() or config.is_symlink():
+        return dict(error="本机未为此项目启用微信群。请先在管理 Mac 指定允许的群。")
+    groups = json.loads(config.read_text())
+    if not isinstance(groups, dict) or not all(isinstance(v,str) and re.fullmatch(r"[0-9]+@chatroom",v)
+            and 1<=len(k)<=64 for k,v in groups.items()):
+        return dict(error="请核对项目群映射")
+    if request["action"]=="wx-groups":
+        return dict(groups=list(groups))
+    group = groups.get(request.get("destination"))
+    if not group or len(request.get("query",""))>80:
+        return dict(error="请选择已授权的微信群")
+    args = {"chat":group,"limit":20,"since":int(time.time())-7*86400}
+    if request.get("query"):
+        args["keyword"]=request["query"]
+    batch = [
+        dict(id=1,method="initialize",params={"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"EasyFleet","version":"1"}}),
+        dict(method="notifications/initialized"),
+        dict(id=2,method="tools/call",params={"name":"wechat_history","arguments":args})]
+    try:
+        out=subprocess.check_output([str(Path.home()/".local/bin/wx4-mcp")],text=True,timeout=8,
+            input="".join(json.dumps(dict(jsonrpc="2.0",**v))+"\n" for v in batch),stderr=subprocess.DEVNULL)
+        result=next(x["result"] for x in map(json.loads,out.splitlines()) if x.get("id")==2)
+        if result.get("isError"):
+            raise ValueError()
+        items=json.loads(result["content"][0]["text"])["messages"]
+        return dict(messages=[dict(time=m.get("created_at_iso",""), text=m["text"][:480])
+                              for m in items[:20] if m.get("chat")==group and m.get("kind")=="text"
+                              and m.get("created_at",0)>=args["since"] and m.get("text")])
+    except (KeyError,IndexError,TypeError,ValueError,StopIteration,OSError,subprocess.SubprocessError):
+        return dict(error="微信只读 MCP 暂不可用，请在目标 Mac 核对工具和快照")
+
+
 def product_settings(request):
     """Resolve saved excerpts and user-selected Quiet documents. Never accept paths from the UI."""
     import tempfile
@@ -361,7 +437,9 @@ def product_settings(request):
     settings = save if save is not None else (json.loads(prefs.read_text()) if prefs.exists()
                                              else dict(notes="", sources=[], model=""))
     action = request.get("action","")
-    if action and (save is not None or action not in ("browse","preview","targets","prepare","meeting-preview","commit")):
+    if action in ("wx-groups","wx-history") and BASE not in ("--once","--quiet"):
+        return message_source(request)
+    if action and (save is not None or action not in ("browse","preview","targets","prepare","meeting-preview","commit","publish")):
         raise ValueError()
     selected = request.get("items",[]) if action=="preview" else settings["sources"]
     if (not isinstance(selected, list) or len(selected) > 6 or len(set(selected)) != len(selected)
@@ -371,6 +449,8 @@ def product_settings(request):
     legacy = list(sources)
     if action or any(i.startswith("q-") for i in selected):
         catalog = quiet_catalog(sources)
+        if action=="publish":
+            return publish_document(request,catalog)
         if action=="browse":
             return browse_quiet(request,catalog)
         if action=="targets":
@@ -702,7 +782,7 @@ def local_quiet(req):
         for path in runtime.glob("*.preview"):
             if time.time()-path.stat().st_mtime > 300:
                 path.unlink(missing_ok=True)
-        if req.get("action")=="commit":
+        if req.get("action")=="commit" or (req.get("action")=="publish" and req.get("ticket")):
             ticket = req.get("ticket","")
             if not re.fullmatch("[a-zA-Z0-9_-]{43}",ticket):
                 raise ValueError()

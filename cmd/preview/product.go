@@ -40,6 +40,19 @@ func (pool directoryPool) product(w http.ResponseWriter, r *http.Request, mc htt
 		w.WriteHeader(code)
 		return
 	}
+	if req.Action == "wx-groups" || req.Action == "wx-history" {
+		if !validProjectCSRF(r) || !quietOwner(owner) || req.Daemon != *directoryDaemon || req.Save != nil {
+			w.WriteHeader(403)
+			return
+		}
+	}
+	if req.Action == "publish" {
+		d, code := deskFile(owner, r.Host, deskRequest{Action: "read"}, nil)
+		if !validProjectCSRF(r) || !quietOwner(owner) || code != 200 || req.Folder == "" || d.Bindings[req.Project].Folder != req.Folder || req.Save != nil {
+			w.WriteHeader(403)
+			return
+		}
+	}
 	if req.Daemon == "quiet-mini" {
 		if !quietOwner(owner) {
 			w.WriteHeader(403)
