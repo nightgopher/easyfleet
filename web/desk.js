@@ -20,21 +20,152 @@ window.projectDesk=function(api){
   const action=(k,name,primary=false)=>'<button type="button" data-desk="'+esc(k)+'" class="'+(primary?'primary':'')+'">'+esc(name)+'</button>'
   const out=(url,name)=>'<a href="'+esc(url)+'" rel="noreferrer noopener" target="_blank">'+esc(name)+' ↗</a>'
   const input=(name,label,value='',extra='')=>'<label>'+label+'<input name="'+name+'" value="'+esc(value)+'" '+extra+'></label>'
-  function config(){
+  function folderPicker(box,body,project,source,selected,done){
+    const pane=document.createElement('div'),stack=[]
+    const sourceName=source?.name?host(source):'未连接'
+    pane.className='deskPicker'
+    pane.innerHTML='<div class="deskBar"><button type="button" data-back>‹ 返回设置</button><small>'+esc(sourceName)+'</small></div>'+
+      '<input type="search" maxlength="128" aria-label="搜索 Quiet 文件夹" placeholder="搜索文件夹名称">'+
+      '<div class="quietTrail"></div><div class="quietRows" aria-live="polite"></div><div class="deskBar" data-pages></div>'
+    const form=body.querySelector('form'),search=pane.querySelector('input'),list=pane.querySelector('.quietRows')
+    const trail=pane.querySelector('.quietTrail'),pages=pane.querySelector('[data-pages]')
+    form.hidden=true;body.append(pane)
+    const heading=box.querySelector('h2'),original=heading.textContent
+    heading.textContent='选择 Quiet 文件夹'
+    let seq=0,timer
+    function stop(){seq++;clearTimeout(timer)}
+    function back(path){
+      stop();pane.remove();form.hidden=false;heading.textContent=original
+      box.oncancel=null;box.removeEventListener('close',stop)
+      done(path)
+    }
+    box.addEventListener('close',stop)
+    box.oncancel=e=>{e.preventDefault();back()}
+    pane.querySelector('[data-back]').onclick=()=>back()
+    const button=(label,fn)=>{
+      const btn=document.createElement('button')
+      btn.type='button';btn.textContent=label;btn.onclick=fn
+      return btn
+    }
+    const current=()=>stack.at(-1)?.path||''
+    function choose(path){
+      if(ctx().project!==project||source?.daemon_id!==api.source()?.daemon_id){
+        list.textContent='项目或来源已切换，请返回后重新选择';return
+      }
+      back(path)
+    }
+    async function browse(offset=0){
+      stop()
+      const stamp=seq,base=current(),query=search.value.trim()
+      const path=base?base.split('/').join(' / '):'全部资料库'
+      trail.replaceChildren()
+      if(stack.length)trail.append(button('‹ 上一级',()=>{stack.pop();search.value='';browse()}))
+      trail.append(path)
+      if(base.includes('/'))trail.append(button('选用当前文件夹',()=>choose(base)))
+      pages.replaceChildren()
+      if(!source?.daemon_id){list.textContent='未连接 Quiet 来源，请先选择在线设备';return}
+      list.textContent='正在读取文件夹…'
+      try{
+        const {rows,total}=await api.quietAction(source,project,{action:'browse',folder:stack.at(-1)?.id,query,offset})
+        if(stamp!==seq||!box.open)return
+        list.replaceChildren();list.scrollTop=0
+        // Quiet sorts folders before documents. Search can return a nested relative name.
+        for(const row of rows){
+          if(!row.folder)continue
+          const full=base?base+'/'+row.name:row.name
+          const line=document.createElement('div')
+          const open=button('',()=>{stack.push({id:row.id,path:full});search.value='';browse()})
+          open.innerHTML=icon('folder')+'<span>'+esc(row.name)+'</span>'+icon('chevron-right')
+          line.append(open)
+          if(full.includes('/')){
+            const select=button(selected===full?'已选':'选用',()=>choose(full))
+            select.setAttribute('aria-label','选用 '+full);select.className='chooseFolder'
+            line.append(select)
+          }
+          list.append(line)
+        }
+        if(!list.children.length)list.textContent=query?'没找到匹配的文件夹':base?'没有下级文件夹':'当前来源没有可用的资料库'
+        if(offset)pages.append(button('上一页',()=>browse(offset-30)))
+        if(rows.length&&rows.every(row=>row.folder)&&offset+rows.length<total)pages.append(button('下一页',()=>browse(offset+rows.length)))
+      }catch(err){
+        if(stamp!==seq||!box.open)return
+        list.textContent=err.message||'暂时无法读取 Quiet'
+        pages.append(button('重试',()=>browse(offset)))
+      }
+    }
+    search.oninput=()=>{stop();list.textContent='搜索中…';pages.replaceChildren();timer=setTimeout(()=>browse(),250)}
+    search.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();browse()}}
+    browse()
+    pane.querySelector('[data-back]').focus()
+  }
+  async function saveBinding(project,repo,folder,previous){
+    await post({action:'bind',project,repo,folder,previous})
+    cache={};pageNo=0;filter=''
+    render()
+  }
+  function config(pick=false){
     const id=ctx().project,b=binding(id),{body,status,dialog:box}=dialog('关联项目资料与仓库')
-    body.innerHTML='<form class="deskForm">'+input('repo','GitHub / GitLab 仓库',b.repo||ctx().suggested,'type="url" placeholder="https://github.com/org/repo"')+
-      '<small>支持公开仓库。私有仓库需管理员按账号单独授权。留空解除关联。</small>'+
-      input('folder','Quiet 文件夹',b.folder,'placeholder="knowledge-base/项目名"')+
-      '<small>填写 Quiet 中的完整相对路径。关联不会开启同步、创建链接或授予读取权限。</small>'+
+    let folder=b.folder
+    body.innerHTML='<form class="deskForm deskBinding">'+
+      '<div class="deskBar"><b>GitHub / GitLab 仓库</b><button type="button" data-detect>从项目识别</button></div>'+
+      '<div data-repository></div><small data-repo-hint></small>'+
+      '<div class="deskBar"><b>Quiet 文件夹</b><button type="button" data-clear>解除关联</button></div>'+
+      '<button type="button" data-picker>'+icon('folder')+'<span></span>'+icon('chevron-right')+'</button>'+
+      '<small>选择资料库内的项目文件夹。保存关联不会移动文件或开启同步。</small>'+
       '<button class="primary">保存关联</button></form>'
-    body.firstChild.onsubmit=async e=>{
+    const form=body.firstChild,picker=form.querySelector('[data-picker]'),clear=form.querySelector('[data-clear]')
+    const repoBox=form.querySelector('[data-repository]'),hint=form.querySelector('[data-repo-hint]'),detect=form.querySelector('[data-detect]')
+    let repo=b.repo
+    function showRepo(message=''){
+      repoBox.replaceChildren()
+      const name=document.createElement('span')
+      name.textContent=repo?repo.replace(/^https:\/\//,''):'未关联仓库'
+      const edit=document.createElement('button')
+      edit.type='button';edit.textContent=repo?'更改':'粘贴地址'
+      edit.onclick=()=>{
+        repoBox.innerHTML='<input name="repo" type="url" aria-label="仓库地址" placeholder="https://github.com/org/repo">'
+        const field=repoBox.firstChild
+        field.value=repo;field.focus()
+        field.oninput=()=>{repo=field.value.trim()}
+        hint.textContent='留空可解除仓库关联。'
+      }
+      repoBox.append(name,edit)
+      hint.textContent=message||'私有仓库需要管理员单独授权。'
+    }
+    async function identify(){
+      detect.disabled=true;hint.textContent='正在识别项目仓库…';repoBox.inert=true
+      try{
+        const url=await api.projectRepo()
+        if(!box.open||ctx().project!==id||form.inert)return
+        if(url){repo=url;showRepo('已从项目识别，请核对后保存。')}
+        else hint.textContent='未找到可用的远端仓库，可粘贴地址或仅关联资料。'
+      }catch{hint.textContent='暂时无法识别仓库，可重试或粘贴地址。'}
+      finally{detect.disabled=false;repoBox.inert=false;status.textContent=''}
+    }
+    function updateFolder(path){
+      if(path!==undefined)folder=path
+      picker.querySelector('span').textContent=folder?folder.split('/').join(' / '):'选择 Quiet 文件夹'
+      clear.hidden=!folder
+    }
+    picker.onclick=()=>{
+      status.textContent=''
+      folderPicker(box,body,id,api.source(),folder,path=>{updateFolder(path);picker.focus()})
+    }
+    clear.onclick=()=>{updateFolder('');picker.focus()}
+    detect.onclick=identify
+    updateFolder();showRepo()
+    if(pick&&!folder)picker.click()
+    else if(!data.bindings[id]&&!pick)identify()
+    form.onsubmit=async e=>{
       e.preventDefault()
-      const form=e.currentTarget,repo=form.elements.repo.value.trim().replace(/\/$/,'').replace(/\.git$/,''),folder=form.elements.folder.value.trim().replace(/\/$/,'')
+      if(form.hidden||ctx().project!==id)return
+      const url=repo.replace(/\/$/,'').replace(/\.git$/,'')
+      if(detect.disabled){status.textContent='正在识别仓库，请稍候';return}
+      if(!url&&!folder&&!b.folder&&!b.repo){status.textContent='请选择文件夹或关联仓库';return}
       form.inert=true
       try{
-        await post({action:'bind',project:id,repo,folder,previous:b})
-        cache={};pageNo=0;filter=''
-        box.close();render()
+        await saveBinding(id,url,folder,b)
+        box.close()
       }catch(err){status.textContent=err.status===400?'请检查仓库地址和 Quiet 文件夹。自建 GitLab 需预先允许域名。':err.message}
       finally{form.inert=false}
     }
@@ -252,7 +383,7 @@ window.projectDesk=function(api){
   async function docs(panel,b){
     const c=ctx(),r=api.source()
     panel.innerHTML='<div class="deskBar">'+action('config',b.folder||'关联 Quiet 目录')+action('reload','刷新')+'</div><div class="deskTools">'+action('cite','引用资料')+action('messages','微信与飞书')+action('archive','归档摘录')+action('guide','本机映射与同步')+'</div>'+
-      '<small>来源 · '+esc(r?host(r):'未连接')+'</small><div class="deskFiles"></div>'
+      '<small>来源 · '+esc(r?.name?host(r):'未连接')+'</small><div class="deskFiles"></div>'
     const el=panel.lastChild
     if(!r||!b.folder){el.textContent='请选择项目的 Quiet 文件夹，或通过「引用资料」按需选择。';return}
     const path=b.folder.split('/')
@@ -412,7 +543,7 @@ window.projectDesk=function(api){
       const btn=e.target.closest('[data-desk]')
       if(!btn)return
       const [k,key]=btn.dataset.desk.split(':')
-      if(k==='config')config()
+      if(k==='config')config(tab==='docs')
       if(k==='guide')guide()
       if(k==='open')go('agent',key)
       if(k==='review')review(b.repo,key)
@@ -434,5 +565,5 @@ window.projectDesk=function(api){
     if(tab==='docs')docs(panel.lastChild,b)
     if(tab==='issues'||tab==='changes')list(panel.lastChild,b)
   }
-  return {refresh,render,fork,drawTree,toggle,link,binding,reset(){mounted=null;cache={}}}
+  return {refresh,render,folderPicker,saveBinding,fork,drawTree,toggle,link,binding,reset(){mounted=null;cache={}}}
 }
