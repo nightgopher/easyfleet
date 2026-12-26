@@ -208,6 +208,12 @@ def analysis_lines(lines):
 def owner_payload(answer,info):
     """Only server-generated choices create actions, never model text or history."""
     kind=info.get('kind','')
+    if kind=='project_plan':
+        url=URL.split('#')[0]+'#steward'
+        if info.get('ticket'):
+            url+='/draft-'+info['ticket']
+        button=dict(tag='button',type='primary',text=plain('打开项目管家'),url=url)
+        return 'interactive',steward['reply_card']('项目管家',[answer],[button])
     if kind=='offer':
         return 'interactive',steward['offer_card'](info)
     if kind=='board':
@@ -865,6 +871,13 @@ class Assistant:
         if not snap['enabled']:
             self.meter_history.clear()
             return '消息助手已暂停。请到工作台开启。'
+        if self.dispatch and plain_turn and not quoted:
+            draft=steward['project_draft'](self,text,info,self.dispatch.work['SENSITIVE'])
+            if draft is not None:
+                self.history.clear()
+                self.meter_history.clear()
+                self.groups.clear()
+                return draft
         request=clock_request(text)
         if request is not None:
             self.meter_history.clear()

@@ -45,7 +45,7 @@ window.fleetMobile=(()=>{
     }
   }
   function render(){
-    const sections=[['overview','工作台'],['agent','对话'],['projects','项目'],['devices','设备'],['roles','专家']]
+    const sections=[['overview','工作台'],['agent','对话'],['steward','管家'],['projects','项目'],['devices','设备'],['roles','专家']]
     tabs.innerHTML=sections.filter(([k])=>pages[k]).map(([k,label])=>
       '<button data-go="'+k+'"'+((k===page||k==='agent'&&['chat','meetings'].includes(page))?' aria-current="page"':'')+'>'+icon(pages[k][1])+label+'</button>').join('')
     $('#mobileNew').innerHTML=icon('plus')

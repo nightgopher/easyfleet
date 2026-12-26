@@ -337,6 +337,10 @@ func production(mc http.Handler) http.Handler {
 					forwardChat(w, r, mc, strings.TrimSuffix(strings.TrimPrefix(sub, "/chat/sessions/"), "/messages"), "infrastructure.json")
 					return
 				}
+				if sub == "/steward" && post {
+					serveSteward(w, r, mc)
+					return
+				}
 				if sub == "/alerts" && post {
 					alerts(w, r, mc)
 					return

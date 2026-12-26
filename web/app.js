@@ -317,7 +317,7 @@ function overview(){
  view.innerHTML='<div class="board"><div class="section"><h1>工作概览</h1><button class="primary" data-prompt="0">'+icon('scan-line')+'分析设备指标</button></div>'+
    '<div id="stats" data-warnings="'+warnings.length+'"></div>'+
    warnings.map(w=>'<button class="notice" data-device="'+esc(w.key)+'">'+icon('triangle-alert')+'<span>'+w.label+'</span>'+icon('chevron-right')+'</button>').join('')+
-   (dispatch.enabled?'<section id="workNow"></section><div class="section"><h2>最近项目</h2><button data-go="projects">全部项目 '+icon('chevron-right')+'</button></div><div id="workProjects"></div>':'')+
+   (dispatch.enabled?'<button class="stewardEntry" data-go="steward">'+icon('send-horizontal')+'<b>项目管家</b><span>一次安排多个项目</span>'+icon('chevron-right')+'</button><section id="workNow"></section><div class="section"><h2>最近项目</h2><button data-go="projects">全部项目 '+icon('chevron-right')+'</button></div><div id="workProjects"></div>':'')+
    '<section id="quota" aria-label="Magpie 额度"></section>'+
    '<div class="section"><h2>设备概览</h2><button data-go="devices">全部设备 '+icon('chevron-right')+'</button></div>'+
    '<div class="deviceRows">'+(online().map(d=>'<button data-device="'+esc(d.ID)+'">'+icon(kind(d))+'<span>'+esc(d.Name)+'</span><small>'+esc(os(d))+dispatch.badge(d)+'</small>'+meters(d)+icon('chevron-right')+'</button>').join('')||'<p>暂无在线设备</p>')+'</div></div>'
@@ -352,6 +352,7 @@ function display(){
  if(page==='projects')return dispatch.projectPage()
  if(page==='meetings')return dispatch.meetingPage(id)
  if(page==='roles')return dispatch.expertCenter(id)
+ if(page==='steward')return dispatch.stewardPage(id)
  if(page==='automation')return dispatch.automationPage()
  if(page==='chat')archive()
  else if(page==='tasks')taskpage()
@@ -385,7 +386,7 @@ async function refresh(){
    snap=next;devices=next.Devices;receivedAt=new Date();offline=false
  }catch{offline=true}
  reading=false;rail();sidebar()
- if(!page||['agent','library','projects','chat','roles','meetings','automation'].includes(page))return
+ if(!page||['agent','library','projects','chat','roles','meetings','automation','steward'].includes(page))return
  display()
  if(chartID&&!offline)getHistory(chartID)
 }

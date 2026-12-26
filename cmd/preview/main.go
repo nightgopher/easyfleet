@@ -77,7 +77,7 @@ func proxy(raw string, fleet bool) http.Handler {
 }
 func workbenchAsset(path string) bool {
 	switch path {
-	case "/", "/easyfleet-network.py", "/easyfleet-mac.zip", "/rich.js", "/diagram.min.js", "/format.min.js", "/format.LICENSE.txt", "/logo.svg", "/app.js", "/icons.js", "/style.css", "/connect.js", "/fleet-config.js", "/inbox.js", "/desk.js", "/alerts.js", "/dispatch.js", "/dispatch.css", "/mobile.css", "/pwa.js", "/sw.js", "/manifest.webmanifest", "/icon-180.png", "/icon-192.png", "/icon-512.png", "/icon-maskable.png":
+	case "/", "/easyfleet-network.py", "/easyfleet-mac.zip", "/rich.js", "/diagram.min.js", "/format.min.js", "/format.LICENSE.txt", "/logo.svg", "/app.js", "/icons.js", "/style.css", "/connect.js", "/fleet-config.js", "/inbox.js", "/desk.js", "/steward.js", "/alerts.js", "/dispatch.js", "/dispatch.css", "/mobile.css", "/pwa.js", "/sw.js", "/manifest.webmanifest", "/icon-180.png", "/icon-192.png", "/icon-512.png", "/icon-maskable.png":
 		return true
 	}
 	return false
@@ -100,6 +100,9 @@ func handler(mc, fleet, static http.Handler) http.Handler {
 		switch {
 		case get && strings.HasPrefix(path, "/dispatch/autopilots"):
 			automationRead(w, r, mc, strings.TrimPrefix(path, "/dispatch"))
+			return
+		case post && path == "/dispatch/steward":
+			serveSteward(w, r, mc)
 			return
 		case post && path == "/dispatch/automation":
 			automationAction(w, r, mc)

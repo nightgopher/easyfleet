@@ -6,6 +6,8 @@ from pathlib import Path
 from typing import NamedTuple
 import urllib.request
 import hashlib
+import os
+import uuid
 import json
 import re
 import runpy
@@ -25,7 +27,8 @@ PROMISE=re.compile(r'(?:我(?:这边)?(?:会|来|先|尽快|稍后|今天|明天
 WAIT=re.compile(r'(?:麻烦|辛苦|请你|请您|烦请|等你|等您|请帮|方便的话).{0,40}(?:回|给|发|确认|同步|提供|看|处理|补充|反馈)')
 URGENT=re.compile(r'紧急|阻塞|阻断|宕机|今天截止|马上|尽快|高优|P[01]\b',re.I)
 KEY=r'#?([0-9a-f]{8})'
-HELP=('私聊我「工作简报」「我的承诺」「等谁回复」「已完成」。列表可加页码。\n'
+HELP=('发「项目管家 调研同类产品的新思路」，打开工作台预览并确认多项目任务。\n'
+      '私聊我「工作简报」「我的承诺」「等谁回复」「已完成」。列表可加页码。\n'
       '记待办 明天核对预算  ·  记承诺 明天交报告  ·  记跟进 等客户回复\n'
       '用卡片里的编号，例如「分析 #12345678」「完成 #12345678」「等回复 #12345678」「恢复 #12345678」。\n'
       '跟进标记独立于草稿。每天北京时间 9 点有事才发，可说「关闭晨报」或「开启晨报」。')
@@ -318,6 +321,36 @@ def offer_card(info):
     lines=[info['question'][:120]]+[label+' · '+TOPICS[k][1] for k,label in zip(info['keys'],labels)]
     lines.append('10 分钟内选择一次，仅分析本次问题。不会向同事发消息。')
     return reply_card('管家建议 · 选择参与的专家',lines,actions)
+
+
+def project_draft(bot, text, info, sensitive):
+    """Owner DM only. Transfer intent to a logged-in review page, never queue work here."""
+    match=re.match(r'^(?:项目管家|跨项目|我的产品)[ ：:，,]*(.*)$',text.strip(),re.S)
+    if not match and not re.search(r'(?:我的所有|所有|各个|每个|全部)(?:产品|项目)',text):
+        return None
+    query=(match[1] if match else text).strip()
+    if sensitive.search(query) or len(query)>3000:
+        return '请去除敏感信息并把目标精简到 3000 字以内。'
+    info.update(kind='project_plan',ticket='')
+    if not query:
+        return '打开项目管家查看进度或安排任务。'
+    owner=bot.cfg['owner']
+    if not bridge['uuid'](owner):
+        info.clear()
+        return '请先核对管家的工作台账号绑定。'
+    folder=Path(os.environ.get('XDG_CONFIG_HOME') or Path.home()/'.config')/'easyfleet/steward/drafts'
+    folder.mkdir(mode=0o700,parents=True,exist_ok=True)
+    for f in folder.iterdir():
+        if re.fullmatch('[0-9a-f]{64}',f.name):
+            try:
+                if time.time()-f.stat().st_mtime>=1800:
+                    f.unlink(missing_ok=True)
+            except OSError:
+                pass
+    ticket=str(uuid.uuid4())
+    bot.save(folder/digest(owner+'.'+ticket),query)
+    info['ticket']=ticket
+    return '目标已填入草稿，30 分钟内可打开。请核对项目和执行范围，确认后才会派发。'
 
 
 def skill_link(text):
