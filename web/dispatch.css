@@ -471,3 +471,73 @@ dialog.quietDialog{width:min(570px,94vw);max-height:88dvh;margin:auto;padding:22
   #inboxPage #workFilter{margin-left:0}
   #memoryFields .delivery{grid-template-columns:1fr;gap:0}
 }
+
+/* Project history and local, reversible organization */
+#batchTidy{font-size:12px;white-space:nowrap;padding:7px 5px;color:var(--sub)}
+#sidebar #recent button.threadMore{font-size:12px;font-weight:500;gap:6px;padding:7px 9px;color:var(--accent)}
+#recent button.threadMore svg{width:14px;height:14px}
+.tidyList{max-height:42dvh;overflow:auto;margin-bottom:12px;overscroll-behavior:contain}
+.tidyList label{display:flex;align-items:center;gap:10px;margin:0;padding:10px 4px;border-bottom:1px solid var(--line);font-weight:500;cursor:pointer}
+.tidyList label:has(:checked){background:var(--tint)}
+.tidyList input{flex:none;accent-color:var(--accent);width:17px;height:17px}
+.tidyFilters,.autoPair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.tidyFilters select,.autoPair label{min-width:0}
+
+/* Multica automation center */
+.autoPage{max-width:1030px;margin:auto;overflow-wrap:anywhere}
+.autoPage .primary,.autoDialog .primary{padding:10px 16px}
+.autoGrid{display:grid;grid-template-columns:minmax(0,2.3fr) 1fr 1.25fr 1fr;gap:16px;align-items:center;text-align:left;width:100%;padding:15px 16px;border-radius:0;border-bottom:1px solid var(--line)}
+.autoGrid small{margin-top:4px}
+.autoGrid i{display:none}
+.autoLabels{color:var(--sub);font-size:12px;padding-block:10px}
+.autoList{margin-top:18px;max-height:42dvh;overflow:auto}
+.autoList button[aria-pressed=true]{background:var(--tint);color:var(--ink);border-color:transparent;border-radius:10px}
+.autoList button:focus-visible{outline-offset:-2px}
+.autoState{display:flex;align-items:center;gap:7px;font-size:13px}
+.autoState .dot{position:static;margin:0}
+.autoDetail{margin-top:30px}
+.autoHeading{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin:24px 0 12px}
+.autoHeading .roleActions{gap:4px}
+.autoDetail :is(button,a,summary){font-size:13px;color:var(--accent);cursor:pointer}
+.autoDetail a svg{width:14px}
+.autoDetail [data-change=delete],.autoWarn{color:var(--warn)}
+.autoDetail dl{display:grid;grid-template-columns:auto 1fr;gap:12px 24px;margin:18px 0}
+.autoDetail dt{color:var(--sub)}
+.autoDetail dd{margin:0}
+.autoDetail dd button{padding:0 10px}
+.autoDetail details{border-block:1px solid var(--line);padding:12px 0}
+.autoDetail pre{white-space:pre-wrap;font:inherit;max-height:40dvh;overflow:auto;background:var(--wash);padding:14px}
+.runEntry{border-top:1px solid var(--line);padding:12px 0}
+.runEntry details{border:0}
+.autoDialog form label{display:block;margin:10px 0 0}
+.autoDialog form input{display:block;width:100%;min-width:0;margin:6px 0;padding:9px 12px;background:var(--surface);color:var(--ink);font:inherit;font-weight:400;border:1px solid var(--edge);border-radius:10px}
+.autoDialog .roleActions{justify-content:flex-end;margin-top:16px}
+.autoDialog .autoPhrase{display:flex;align-items:center;gap:6px}
+.autoPhrase button{flex:none;color:var(--accent)}
+.autoDialog .autoPreview{color:var(--accent);margin:4px 0 10px}
+.autoDialog [role=status]{color:var(--warn);margin-top:10px}
+@media(max-width:760px){
+ .autoGrid{grid-template-columns:minmax(0,1fr) auto;gap:8px 12px;padding:12px}
+ .autoGrid span:nth-child(n+3){font-size:12px;color:var(--sub)}
+ .autoGrid i{display:inline;font-style:normal}
+ .autoLabels{display:none}
+ .autoDetail dl{gap:10px 15px}
+ .autoHeading .roleActions{justify-content:space-between;width:100%}
+ .autoDetail button,#batchTidy,#sidebar #recent button.threadMore{min-height:40px}
+ .autoDialog form input{font-size:16px}
+}
+#view .autoPage .section button.primary,.autoDialog button.primary{color:white;background:#087962}
+#view .autoPage .section button.primary:hover,.autoDialog button.primary:hover{background:#075c4d}
+.autoGrid .autoState i{display:inline-block}
+.autoDialog form{border:0;padding:0}
+.autoDialog form label{font-size:13px}
+.autoDialog form :is(textarea,select,input){padding:7px 10px;margin-block:4px;min-height:38px}
+.autoDialog form .roleActions{position:sticky;bottom:-22px;background:var(--surface);padding-block:10px;z-index:1}
+.autoDialog .section{margin-bottom:10px}
+.autoDialog .autoPair{gap:10px}
+.autoDialog [data-cancel]{color:var(--sub)}
+@media(max-width:600px){
+ dialog.autoDialog{padding:15px;max-height:93dvh}
+ .autoDialog form .roleActions{bottom:-15px}
+ .autoDialog .autoPair{grid-template-columns:minmax(0,2fr) minmax(0,3fr)}
+}

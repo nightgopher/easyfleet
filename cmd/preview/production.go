@@ -353,6 +353,14 @@ func production(mc http.Handler) http.Handler {
 					meetings(w, r, mc)
 					return
 				}
+				if r.Method == "GET" && strings.HasPrefix(sub, "/autopilots") {
+					automationRead(w, r, mc, sub)
+					return
+				}
+				if post && sub == "/automation" {
+					automationAction(w, r, mc)
+					return
+				}
 				if post && sub == "/project-action" {
 					projectAction(w, r, mc, localGrant)
 					return

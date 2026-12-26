@@ -285,6 +285,7 @@ function display(){
  if(page==='projects')return dispatch.projectPage()
  if(page==='meetings')return dispatch.meetingPage(id)
  if(page==='roles')return dispatch.expertCenter(id)
+ if(page==='automation')return dispatch.automationPage()
  if(page==='chat')archive()
  else if(page==='tasks')taskpage()
  else if(!snap)view.innerHTML=deviceWarning()+(page==='devices'?networkSetup($('#networkSetup')?.open):'')
@@ -317,7 +318,7 @@ async function refresh(){
    snap=next;devices=next.Devices;receivedAt=new Date();offline=false
  }catch{offline=true}
  reading=false;rail();sidebar()
- if(!page||['agent','library','projects','chat','roles','meetings'].includes(page))return
+ if(!page||['agent','library','projects','chat','roles','meetings','automation'].includes(page))return
  display()
  if(chartID&&!offline)getHistory(chartID)
 }

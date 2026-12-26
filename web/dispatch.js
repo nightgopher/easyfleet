@@ -1912,7 +1912,7 @@ const dispatch = (() => {
   async function init(){
     try{user=await call('/me')}catch(e){if(e.status===404&&!window.fleetApiOrigin)return;problem=e.message}
     enabled=true
-    pages={overview:pages.overview,agent:['智能对话','messages-square'],projects:['项目空间','database'],library:['知识库','book'],meetings:['会议专家','list-checks'],roles:['专家中心','panels-top-left'],chat:['历史诊断','messages-square'],devices:pages.devices,tasks:['历史诊断','list-checks']}
+    pages={overview:pages.overview,agent:['智能对话','messages-square'],projects:['项目空间','database'],library:['知识库','book'],meetings:['会议专家','list-checks'],roles:['专家中心','panels-top-left'],automation:['自动化中心','clock-3'],chat:['历史诊断','messages-square'],devices:pages.devices,tasks:['历史诊断','list-checks']}
     if(problem)return
     try{
       workspace=(await call('/workspaces')).find(w=>w.slug==='easyfleet')
@@ -2447,6 +2447,10 @@ const dispatch = (() => {
     if(!search)return
     search.oninput=()=>{searchFolded.clear();query=search.value.trim().toLowerCase();historyList()}
     const toggle=$('#archiveToggle')
+    const tidy=document.createElement('button')
+    tidy.id='batchTidy';tidy.textContent='整理';tidy.title='批量归档或恢复项目对话'
+    tidy.onclick=batchOrganize
+    toggle.before(tidy)
     toggle.onclick=()=>{archived=!archived;if(archived)treeFolds().delete('');toggle.setAttribute('aria-pressed',String(archived));toggle.textContent=archived?'返回':'归档';historyList()}
     syncWork()
     setInterval(syncWork,12000)
@@ -2576,14 +2580,78 @@ const dispatch = (() => {
       return {session:fresh}
     })
   }
+  // Limit ordinary rows per project, across devices. Keep the entire tree
+  // searchable and never infer an archive decision from age.
+  const expandedHistory=new Set()
+  function threadTimes(){
+    const times=new Map()
+    for(const s of sessions){
+      const key=rootOf(s.id),time=Date.parse(s.updated_at||s.created_at)||0
+      times.set(key,Math.max(time,times.get(key)||0))
+    }
+    return times
+  }
+  function batchOrganize(){
+    const restore=archived
+    const {dialog,body,status}=quietDialog(restore?'批量恢复对话':'批量归档对话')
+    const times=threadTimes(),active=page==='agent'?rootOf(id):''
+    const eligible=s=>s.project_id&&!archivedProject(s.project_id)&&!!pref(s).hidden===restore&&
+      (restore||(!pref(s).pinned&&!running(s.id)&&s.id!==active&&!drafts.get(s.id)))
+    const rows=visibleSessions().filter(eligible).sort((a,b)=>times.get(a.id)-times.get(b.id))
+    const choices=new Map(rows.map(s=>[s.project_id,projectName(s)]))
+    body.innerHTML='<p>仅整理此浏览器中的项目对话，原文保留。'+(restore?'':'已排除当前、置顶、运行中和有草稿的对话。')+'</p>'+
+      '<div class="tidyFilters"><select aria-label="筛选项目">'+option('','全部项目')+[...choices].map(([k,v])=>option(k,v)).join('')+'</select>'+
+      '<select aria-label="最后活跃时间">'+option(0,'不限时间')+[7,14,30,90].map(n=>option(n,n+' 天未活跃')).join('')+'</select></div>'+
+      '<div class="tidyList"></div><div class="roleActions"><button data-all>全选</button><button class="primary" data-save></button></div>'
+    const [project,age]=body.querySelectorAll('select')
+    const list=body.querySelector('.tidyList'),save=body.querySelector('[data-save]'),all=body.querySelector('[data-all]')
+    const boxes=()=>[...list.querySelectorAll('input')]
+    function count(){
+      const chosen=boxes().filter(b=>b.checked).length
+      save.disabled=!chosen;save.textContent=(restore?'恢复':'归档')+' '+chosen+' 条'
+      all.disabled=!boxes().length
+      all.textContent=chosen&&chosen===boxes().length?'取消全选':'全选当前列表'
+    }
+    function draw(){
+      const subset=rows.filter(s=>(!project.value||s.project_id===project.value)&&
+        (!+age.value||times.get(s.id)&&times.get(s.id)<Date.now()-age.value*86400000))
+      list.innerHTML=subset.map(s=>'<label><input type="checkbox" value="'+esc(s.id)+'"><span>'+esc(caption(s))+
+        '<small>'+esc(projectName(s))+' · '+(times.get(s.id)?date(times.get(s.id)):'时间未知')+'</small></span></label>').join('')||'<p>没有符合条件的对话</p>'
+      count()
+    }
+    project.onchange=age.onchange=draw
+    list.onchange=count
+    all.onclick=()=>{const check=boxes().some(b=>!b.checked);for(const b of boxes())b.checked=check;count()}
+    save.onclick=async()=>{
+      const keys=boxes().filter(b=>b.checked).map(b=>b.value)
+      save.disabled=true;all.disabled=true
+      for(const input of body.querySelectorAll('input,select'))input.disabled=true
+      try{
+        if(!restore){
+          const snapshot=await call('/chat/pending-tasks')
+          if(!Array.isArray(snapshot?.tasks))throw Error()
+          inFlight=snapshot.tasks
+        }
+        if(!dialog.open)return
+        const stored=JSON.parse(localStorage.getItem(prefKey())||'{}')
+        const latest=threadTimes()
+        if(JSON.stringify(stored)!==JSON.stringify(library)||keys.some(k=>!chat(k)||!eligible(chat(k))||latest.get(k)!==times.get(k))){
+          status.textContent='对话状态有变化，请刷新后重新选择。';return
+        }
+        for(const k of keys)stored[k]={...stored[k],hidden:!restore}
+        localStorage.setItem(prefKey(),JSON.stringify(stored));library=stored
+        dialog.close();historyList()
+        if(page==='overview')dashboard()
+        if(page==='projects'){saveProjectDraft?.();projectPage()}
+        toast((restore?'已恢复 ':'已归档 ')+keys.length+' 条对话')
+      }catch{status.textContent='无法核对任务或保存到浏览器，请刷新后重试。';for(const input of body.querySelectorAll('input,select'))input.disabled=false;count()}
+    }
+    draw()
+  }
   function historyList(){
     const pane=$('#recent'),groups=new Map(),collapsed=treeFolds()
     const active=page==='agent'?rootOf(id):''
-    const recent=new Map()
-    for(const s of sessions){
-      const key=rootOf(s.id),time=Date.parse(s.updated_at||s.created_at)||0
-      recent.set(key,Math.max(time,recent.get(key)||0))
-    }
+    const recent=threadTimes(),totals=new Map(),ordinary=new Map()
     const slots=temporarySlots()
     const isArchived=s=>{
       const r=temporaryDevice(s)
@@ -2596,6 +2664,12 @@ const dispatch = (() => {
     }
     rows.forEach((s,rank)=>{
       const pid=s.project_id||'',devices=group(pid),r=target(bound(chat(primary(s.id))))
+      totals.set(pid,(totals.get(pid)||0)+1)
+      if(pid&&!query&&!archived&&!pref(s).pinned&&active!==s.id&&!running(s.id)&&!failedThreads.has(s.id)){
+        const n=(ordinary.get(pid)||0)+1
+        ordinary.set(pid,n)
+        if(n>3&&!expandedHistory.has(pid))return
+      }
       const key=JSON.stringify([pid,r?.daemon_id||r?.id||null])
       if(!devices.has(key))devices.set(key,{r,buttons:[]})
       if(active===s.id&&lastActive!==active){collapsed.delete(pid);collapsed.delete(key)}
@@ -2632,10 +2706,13 @@ const dispatch = (() => {
         '<div class="fleetGroup" '+(collapsed.has('')?'hidden':'')+'>'+[...devices.values()].flatMap(d=>d.buttons).join('')+'</div>'
       const single=devices.size===1&&!query&&!archived?devices.values().next().value:null
       const runtime=pid&&single?.r?.status==='online'?single.r.id:''
-      return header(pid,projectName({project_id:pid}),count,runtime,pid)+
+      const extra=(ordinary.get(pid)||0)-3,expanded=expandedHistory.has(pid)
+      const more=extra>0?'<button class="threadMore" data-morethreads="'+esc(pid)+'" aria-expanded="'+expanded+'">'+
+        icon(expanded?'chevron-down':'history')+(expanded?'收起较早对话':'还有 '+extra+' 条较早对话')+'</button>':''
+      return header(pid,projectName({project_id:pid}),totals.get(pid)||0,runtime,pid)+
         '<div class="fleetGroup" '+(collapsed.has(pid)?'hidden':'')+'>'+(single?single.buttons.join(''):[...devices].map(([key,{r,buttons}])=>
           header(key,r?host(r):'执行端不可用',buttons.length,r?.id||null,pid)+
-          '<div '+(collapsed.has(key)?'hidden':'')+'>'+buttons.join('')+'</div>').join('')||'<small class="zero">点 + 开始对话</small>')+'</div>'
+          '<div '+(collapsed.has(key)?'hidden':'')+'>'+buttons.join('')+'</div>').join('')||'<small class="zero">点 + 开始对话</small>')+more+'</div>'
     }).join('')
     if(pane._tree!==html||!pane.querySelector?.('.branch')){
       pane.innerHTML=html||'<small>没有匹配的对话</small>';pane._tree=html
@@ -3910,6 +3987,12 @@ const dispatch = (() => {
   document.addEventListener('click',async e=>{
     const btn=e.target.closest('button')
     if(!btn)return
+    if('morethreads' in btn.dataset){
+      const pid=btn.dataset.morethreads
+      if(expandedHistory.has(pid))expandedHistory.delete(pid);else expandedHistory.add(pid)
+      historyList()
+      Array.from($('#recent').querySelectorAll('[data-morethreads]')).find(b=>b.dataset.morethreads===pid)?.focus({preventScroll:true})
+    }
     if('fold' in btn.dataset){
       const key=btn.dataset.fold,collapsed=treeFolds()
       if(collapsed.has(key))collapsed.delete(key);else collapsed.add(key)
@@ -4125,6 +4208,247 @@ const dispatch = (() => {
     delete view.dataset.reading
     await load()
   }
+  // Schedules live in Multica. This page never runs a timer for dispatch.
+  const scheduleNames={schedule:'定时',manual:'手动',webhook:'Webhook'}
+  const runNames={running:'运行中',queued:'排队中',completed:'已完成',succeeded:'成功',failed:'失败',skipped:'已跳过',issue_created:'已建工单',cancelled:'已取消'}
+  const actionName={pause:'暂停',resume:'恢复',run:'立即执行',delete:'删除',edit:'编辑任务',create:'新建定时任务',schedule:'设置时间'}
+  function ruleTime(stamp,zone='Asia/Shanghai'){
+    if(!stamp)return '—'
+    try{return new Intl.DateTimeFormat('zh-CN',{timeZone:zone,month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date(stamp))}
+    catch{return '时间未知'}
+  }
+  function frequency(cron){
+    const [m,h,d,month,week]=cron.trim().split(/\s+/)
+    if(d==='*'&&month==='*'&&/^\d+$/.test(m)){
+      if(week==='*'&&m==='0'&&h==='*')return '每小时'
+      if(week==='*'&&m==='0'&&/^\*\/\d+$/.test(h))return '每 '+h.slice(2)+' 小时'
+      const day=week==='*'?'每天':week==='1-5'?'周一至周五':/^[0-6]$/.test(week)?'每周'+'日一二三四五六'[week]:''
+      if(day&&/^\d+$/.test(h))return day+' '+h.padStart(2,'0')+':'+m.padStart(2,'0')
+    }
+    return cron
+  }
+  // Parse only explicit, anchored periods and wall times. Preview before use.
+  function parsePeriod(text){
+    const num=s=>/^\d+$/.test(s)?Number(s):s.includes('十')?
+      (num(s.split('十')[0]||'一')*10+num(s.split('十')[1]||'零')):'零一二三四五六七八九'.indexOf(s.replace('两','二'))
+    const m=text.trim().match(/^每\s*(?:隔\s*([一二两三四五六七八九十\d]+)\s*个?小时|([一二两三四五六七八九十\d]*)\s*个?小时|(?:天|日|(工作日)|周([一二三四五六日天]))\s*(早上|上午|下午|晚上|中午|凌晨)?\s*([零一二两三四五六七八九十\d]+)(?:点|时|:|：)(半|\d{1,2})?分?)\s*[，,、]?\s*(.+)$/)
+    if(!m||!m[8].trim())return
+    if(m[1]||m[2]!==undefined){
+      const interval=num(m[1]||m[2]||'一')
+      if(![1,2,3,4,6,8,12].includes(interval))return
+      return {cron:'0 '+(interval===1?'*':'*/'+interval)+' * * *',task:m[8]}
+    }
+    let h=num(m[6])
+    const min=m[7]==='半'?30:Number(m[7]||0)
+    if(['下午','晚上','中午'].includes(m[5])&&h<12)h+=12
+    if(m[5]==='凌晨'&&h===12)h=0
+    if(h>23||min>59)return
+    return {cron:[min,h,'*','*',m[3]?'1-5':m[4]?'日一二三四五六'.indexOf(m[4].replace('天','日')):'*'].join(' '),task:m[8]}
+  }
+  function automationPage(){
+    if(!workspace||problem){view.textContent=problem||'请先登录 EasyFleet 工作区';return}
+    view.innerHTML='<section class="autoPage"><div class="section"><h1>定时任务</h1><div class="roleActions">'+
+      '<button data-reloadrules aria-label="刷新任务">'+icon('refresh-cw')+'</button><button class="primary" data-newrule>'+icon('plus')+'新建任务</button></div></div>'+
+      '<div class="autoList" aria-live="polite"></div><div class="autoDetail"></div></section>'
+    const root=view.firstChild,list=root.querySelector('.autoList'),panel=root.querySelector('.autoDetail')
+    const api=(action,fields)=>call('/automation',{action,...fields})
+    const project=a=>a.project_id?projectName(a):'未关联项目'
+    const actor=a=>agents.find(x=>x.id===a.assignee_id)
+    const device=a=>target(actor(a))
+    const executor=a=>actor(a)?.name||(a.assignee_type==='squad'?'团队执行':'执行配置不可见')
+    function configuration(a,r){
+      const name=executor(a)
+      const parts=[name]
+      if(r&&!name.includes(host(r)))parts.push(host(r))
+      if(actor(a)?.model&&!name.includes(actor(a).model))parts.push(actor(a).model)
+      if(r&&!live(r))parts.push('设备离线')
+      return parts.join(' · ')
+    }
+    const humanTime=t=>ruleTime(t)+' 北京时间'
+    const link=(path,label)=>window.fleetApiOrigin?'<a href="'+esc(window.fleetApiOrigin+'/easyfleet/'+path)+'" target="_blank" rel="noopener noreferrer">'+label+icon('external-link')+'</a>':''
+    let version=0
+    root.querySelector('[data-reloadrules]').onclick=()=>load()
+    root.querySelector('[data-newrule]').onclick=()=>edit('create')
+    const failure=(box,e,retry)=>{
+      box.innerHTML='<p role="alert">'+esc(e.message)+' <button>重试</button></p>'
+      box.querySelector('button').onclick=retry
+    }
+    async function load(wanted){
+      const v=++version
+      list.textContent='正在读取任务…';panel.replaceChildren()
+      try{
+        const {autopilots:rules}=await call('/autopilots')
+        if(!root.isConnected||v!==version)return
+        if(!rules.length){list.innerHTML='<p>暂无自动化任务。新建后，Multica 会按设置的时间执行。</p>';return}
+        list.innerHTML='<div class="autoGrid autoLabels"><span>任务 / 项目</span><span>状态</span><span>下次执行 · 北京时间</span><span>最近一次</span></div>'+
+          rules.map(a=>'<button class="autoGrid" data-rule="'+esc(a.id)+'"><span><b>'+esc(a.title)+'</b><small>'+esc(project(a))+' · '+esc(device(a)?host(device(a)):executor(a))+'</small></span>'+
+          '<span class="autoState">'+dot(a.status==='active')+(a.status==='paused'?'已暂停':a.status==='active'?'已启用':'已归档')+'</span>'+
+          '<span>'+(a.status!=='active'?'—':a.next_run_at?'<i>下次 </i>'+ruleTime(a.next_run_at):esc(a.trigger_kinds?.map(k=>scheduleNames[k]||k).join(' / ')||'未设时间'))+'</span>'+
+          '<span class="'+(['failed','skipped'].includes(a.last_run_status)?'autoWarn':'')+'">'+esc(runNames[a.last_run_status]||a.last_run_status||(a.last_run_at?ruleTime(a.last_run_at):'尚未运行'))+'</span></button>').join('')
+        for(const b of list.querySelectorAll('button'))b.onclick=()=>detail(b.dataset.rule)
+        detail(rules.find(a=>a.id===wanted)?.id||rules[0].id)
+      }catch(e){if(v===version)failure(list,e,()=>load())}
+    }
+    async function detail(key){
+      const v=++version,path='/autopilots/'+encodeURIComponent(key)
+      for(const b of list.querySelectorAll('button'))b.setAttribute('aria-pressed',String(b.dataset.rule===key))
+      panel.textContent='正在读取详情…'
+      try{
+        const {autopilot:a,triggers}=await call(path)
+        if(v!==version||!root.isConnected)return
+        const schedules=(triggers||[]).filter(t=>t.kind==='schedule')
+        const allowed=a.can_write&&a.status!=='archived'
+        const button=(action,label=actionName[action])=>allowed?'<button data-change="'+action+'">'+label+'</button>':''
+        const r=device(a)
+        panel.innerHTML='<div class="autoHeading"><h2>'+esc(a.title)+'</h2><div class="roleActions">'+
+          (a.status==='active'?button('run')+button('pause'):button('resume'))+button('edit')+button('delete')+'</div></div>'+
+          (allowed?'':'<p>当前仅可查看</p>')+(a.pause_reason?'<p class="autoWarn">'+esc(a.pause_reason)+'</p>':'')+
+          '<dl><dt>执行配置</dt><dd>'+esc(configuration(a,r))+'</dd>'+
+          '<dt>调度方式</dt><dd>'+esc(project(a))+' · '+(a.execution_mode==='run_only'?'仅运行':'创建工单')+'</dd>'+
+          '<dt>执行时间</dt><dd>'+schedules.map((t,i)=>'<div>'+esc(frequency(t.cron_expression))+' · '+esc(t.timezone||'UTC')+
+          (!t.enabled?' · 未启用':'')+(allowed?'<button data-timer="'+i+'">修改时间</button>':'')+'</div>').join('')+
+          (!schedules.length?'未设定时计划 '+button('schedule'):'')+
+          ((triggers||[]).some(t=>t.kind==='webhook')?' · Webhook':'')+'</dd></dl>'+
+          '<details><summary>任务指令</summary><pre>'+esc(a.description||'暂无指令')+'</pre></details>'+
+          '<div class="autoHeading"><h2>运行记录</h2>'+link('autopilots/'+encodeURIComponent(key),'在 Multica 查看')+'</div><div class="runLog"></div>'
+        for(const b of panel.querySelectorAll('[data-change]'))b.onclick=()=>edit(b.dataset.change,a)
+        for(const b of panel.querySelectorAll('[data-timer]'))b.onclick=()=>edit('schedule',a,schedules[b.dataset.timer])
+        const log=panel.querySelector('.runLog')
+        async function history(offset=0){
+          log.textContent='正在读取运行记录…'
+          try{
+            const {runs,total}=await call(path+'/runs'+(offset?'?offset='+offset:''))
+            log.innerHTML=runs.map(row=>{
+              const result=typeof row.result==='string'?row.result:row.result?.summary||row.result?.output||(row.result?JSON.stringify(row.result,null,2):'')
+              const urls=[...new Set(String(result).match(/https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:pull|issues)\/\d+/g)||[])]
+              return '<div class="runEntry"><b>'+esc(runNames[row.status]||row.status)+'</b> · '+esc(scheduleNames[row.source]||row.source)+' · '+humanTime(row.triggered_at)+
+                (row.issue_id?link('issues/'+encodeURIComponent(row.issue_id),'关联工单'):'')+
+                urls.map(url=>'<a href="'+esc(url)+'" target="_blank" rel="noopener noreferrer">'+(url.includes('/pull/')?'PR':'Issue')+' #'+url.split('/').pop()+icon('external-link')+'</a>').join('')+
+                (row.failure_reason?'<p class="autoWarn">'+esc(row.failure_reason)+'</p>':'')+
+                (result?'<details><summary>查看结果</summary><pre>'+esc(result)+'</pre></details>':'')+'</div>'
+            }).join('')||'<p>尚无运行记录</p>'
+            if(offset||total>runs.length){
+              log.insertAdjacentHTML('beforeend','<button data-prev>上一页</button><button data-next>下一页</button>')
+              const prev=log.querySelector('[data-prev]'),next=log.querySelector('[data-next]')
+              prev.disabled=!offset;next.disabled=offset+runs.length>=total
+              prev.onclick=()=>history(Math.max(0,offset-20));next.onclick=()=>history(offset+20)
+            }
+          }catch(e){failure(log,e,()=>history(offset))}
+        }
+        history()
+      }catch(e){if(v===version)failure(panel,e,()=>detail(key))}
+    }
+    function edit(action,a={},timer){
+      const create=action==='create',text=create||action==='edit',timed=create||action==='schedule'
+      const {dialog,body,status}=quietDialog(actionName[action])
+      const configs=agents.filter(x=>target(x)&&!x.archived_at&&x.owner_id===user.id)
+      const presets=['0 9 * * *','0 9 * * 1-5','0 9 * * 1','0 * * * *','0 */6 * * *']
+      const initial=timer?.cron_expression||presets[0]
+      const preset=presets.includes(initial)?initial:'custom'
+      const zone=timer?.timezone||'Asia/Shanghai'
+      const zones=new Set([zone,'Asia/Shanghai','UTC',Intl.DateTimeFormat().resolvedOptions().timeZone,...(Intl.supportedValuesOf?.('timeZone')||[])])
+      const explanation={
+        run:'将立即派发一次任务，可能产生模型费用并执行任务指令。',
+        pause:'暂停后不再按计划启动，不会停止已经运行的任务。',
+        resume:'将恢复已有触发器，后续任务会按配置执行。',
+        delete:'将停止触发并从列表移除，Multica 保留历史运行记录。'
+      }
+      dialog.classList.add('autoDialog')
+      body.innerHTML='<form>'+
+        (create?'<label>用一句话填写（可选）<div class="autoPhrase"><input name="phrase" placeholder="每天早上九点检查未处理的 Issue"><button type="button">填入</button></div></label>':'')+
+        (text?'<label>任务名称<input name="title" required maxlength="200" value="'+esc(a.title)+'"></label>'+
+          '<label>执行指令<textarea name="description" required rows="'+(create?3:9)+'">'+esc(a.description)+'</textarea></label>':
+          '<b>'+esc(a.title)+'</b><p>'+esc(explanation[action]||'')+'</p>')+
+        (create?'<label>执行专家与设备<select required name="agent">'+option('','请选择执行配置')+configs.map(x=>option(x.id,x.name+(live(target(x))?'':' · 离线'))).join('')+'</select></label>'+
+          '<div class="autoPair"><label>项目<select name="project">'+option('','不关联项目')+projects.map(p=>option(p.id,p.title)).join('')+'</select></label>'+
+          '<label>执行方式<select name="mode">'+option('run_only','仅运行')+option('create_issue','每次创建工单')+'</select></label></div>':'')+
+        (timed?'<div class="autoPair"><label>重复<select name="preset">'+presets.map(c=>option(c,frequency(c),preset===c)).join('')+option('custom','自定义 Cron',preset==='custom')+'</select></label>'+
+          '<label>时区<select name="zone">'+[...zones].map(z=>option(z,z,z===zone)).join('')+'</select></label></div>'+
+          '<label data-custom>五段式 Cron<input name="cron" required value="'+esc(initial)+'"></label><small class="autoPreview" aria-live="polite"></small>':'')+
+        (create?'<small>任务按所选专家的权限运行。保存后启用，请勿在指令中填写密钥。</small>':'')+
+        '<div class="roleActions"><button type="button" data-cancel>取消</button><button class="primary" type="submit">'+
+        (create?'创建并启用':text||timed?'保存':'确认'+actionName[action])+'</button></div></form>'
+      const form=body.querySelector('form'),field=name=>form.elements.namedItem(name)
+      const save=form.querySelector('[type=submit]'),close=dialog.querySelector('button')
+      let checked='',sequence=0,busy=false
+      form.querySelector('[data-cancel]').onclick=()=>dialog.close()
+      const schedule=()=>({cron:field('cron').value.trim(),zone:field('zone').value})
+      async function preview(){
+        const ticket=++sequence,hint=form.querySelector('.autoPreview')
+        save.disabled=true;checked='';hint.textContent='正在核对下次执行时间…'
+        const input=schedule()
+        try{
+          const {next_runs:times}=await api('preview',input)
+          if(ticket!==sequence)return
+          if(!times?.length){hint.textContent='这个计划没有下次执行时间，请调整。';return}
+          hint.textContent='接下来 · '+times.map(t=>ruleTime(t,input.zone)).join('、')
+          checked=JSON.stringify(input);save.disabled=false
+        }catch(e){if(ticket===sequence)hint.textContent=e.status===400?'时间格式无效，请检查 Cron 和时区。':e.message+'，请重新选择时间。'}
+      }
+      if(timed){
+        let debounce
+        const update=()=>{
+          const choice=field('preset').value
+          body.querySelector('[data-custom]').hidden=choice!=='custom'
+          if(choice!=='custom')field('cron').value=choice
+          clearTimeout(debounce);preview()
+        }
+        field('preset').onchange=field('zone').onchange=update
+        field('cron').oninput=()=>{sequence++;save.disabled=true;checked='';clearTimeout(debounce);debounce=setTimeout(preview,320)}
+        if(create)form.querySelector('.autoPhrase button').onclick=()=>{
+          const parsed=parsePeriod(field('phrase').value)
+          if(!parsed){status.textContent='请用“每天早上九点…”或“每隔 6 小时…”开头，也可以手动设置。';return}
+          status.textContent=''
+          field('description').value=parsed.task
+          field('title').value=parsed.task.slice(0,50)
+          field('cron').value=parsed.cron
+          field('preset').value=presets.includes(parsed.cron)?parsed.cron:'custom'
+          update()
+        }
+        update()
+      }
+      dialog.oncancel=e=>{if(busy)e.preventDefault()}
+      form.onsubmit=async e=>{
+        e.preventDefault()
+        if(busy||save.disabled||timed&&checked!==JSON.stringify(schedule()))return
+        const data=create?{}:{id:a.id,expected:a.updated_at}
+        if(text){
+          data.title=field('title').value.trim();data.description=field('description').value.trim()
+          if(!data.title||!data.description){status.textContent='请填写名称和执行指令。';return}
+        }
+        if(create)for(const key of ['agent','project','mode'])data[key]=field(key).value
+        const timing=timed?schedule():null
+        if(action==='schedule')Object.assign(data,timing,{trigger:timer?.id,trigger_version:timer?.updated_at})
+        busy=true;status.textContent='正在提交…'
+        for(const el of dialog.querySelectorAll('button,input,textarea,select'))el.disabled=true
+        let created
+        try{
+          const result=await api(action,data)
+          if(create){
+            created=result.id
+            const {autopilot:fresh}=await call('/autopilots/'+encodeURIComponent(created))
+            await api('schedule',{...timing,id:created,expected:fresh.updated_at})
+          }
+          dialog.close()
+          if(!root.isConnected)return
+          if(action==='run')toast(['running','issue_created'].includes(result.status)?'已派发任务':result.failure_reason||runNames[result.status]||'请核对运行记录')
+          else toast(create?'已创建定时任务':action==='delete'?'已移除任务':'已保存')
+          load(created||a.id)
+        }catch(err){
+          busy=false;close.disabled=false
+          form.querySelector('[data-cancel]').disabled=false
+          if(created||!err.status||err.status>=500||err.status===409){
+            status.textContent=created?'任务已创建，请检查执行时间。若尚未设置，可在详情补设，请勿重复创建。':'操作结果未确认，请先刷新核对任务与运行记录。'
+            if(root.isConnected)load(created||a.id)
+          }else{
+            for(const el of form.elements)el.disabled=false
+            status.textContent=err.status===429?'执行额度已用完，请稍后再试。':err.message
+          }
+        }
+      }
+    }
+    load()
+  }
   function libraryPage(){
     if(!user?.id||!workspace){view.textContent='请先登录 EasyFleet 工作区';return}
     openQuietLibrary({
@@ -4142,5 +4466,5 @@ const dispatch = (() => {
       }
     })
   }
-  return {libraryPage,meetingPage,expertCenter,expertChat,dashboard,syncWork,prepare,init,open,leave,projectPage,badge,renderContext,history:historyList,get enabled(){return enabled}}
+  return {automationPage,libraryPage,meetingPage,expertCenter,expertChat,dashboard,syncWork,prepare,init,open,leave,projectPage,badge,renderContext,history:historyList,get enabled(){return enabled}}
 })()
