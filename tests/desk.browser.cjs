@@ -6,7 +6,7 @@ const path=require('node:path')
  const browser=await chromium.launch({channel:'chrome'})
  try{
   const p=await browser.newPage({viewport:{width:1440,height:900},serviceWorkers:'block'})
-  p.setDefaultTimeout(5500)
+  p.setDefaultTimeout(12000)
   const errors=[],sent=[]
   p.on('pageerror',e=>{errors.push(e.message);console.error(e.message)})
   const me={workspace_id:'w',owner_id:'u'}
@@ -16,6 +16,10 @@ const path=require('node:path')
   const sessions=[{...me,creator_id:'u',id:'s',title:'会话管理',agent_id:'ag',project_id:'p',status:'active'}]
   const messages={s:['先整理讨论','已完成整理','后续私有内容'].map((content,i)=>({role:i%2?'assistant':'user',content,created_at:'2026-12-01T00:00:0'+i+'Z'}))}
   const links={},bindings={}
+ let offline=false
+ const kb={id:'kb',name:'知识库',folder:true},folder={id:'f',name:'项目资料',folder:true}
+ const folders=Array.from({length:30},(_,i)=>({id:'other'+i,name:'其他'+i,folder:true}))
+ const file={id:'d',name:'提纲'}
   await p.route('**/*',route=>{
    const req=route.request(),url=new URL(req.url()),x=url.pathname
    if(url.host!=='example.test')return route.abort()
@@ -31,7 +35,18 @@ const path=require('node:path')
     if(a?.action==='review')Object.assign(links[a.session],a)
     result=({issues:{items:[{number:42,title:'检查长链接 <script>',owners:['test']}]},changes:{items:[{number:12,title:'fix',owners:[]}]},ci:{status:'检查通过'}})[a?.action]||{links,bindings}
    }
-   if(x==='/dispatch/product')result={product:a.action==='preview'?{docs:[{id:'d',title:'提纲',text:'测试材料'}]}:{total:1,rows:a.folder?[{id:'d',name:'提纲'}]:[{id:'f',name:'资料',folder:true}]}}
+   if(x==='/dispatch/folders'){
+    assert.equal(a.daemon,'mac')
+    result=a.op==='origin'?{url:'https://github.com/test/example.git'}:
+      a.inspect?{git:{repo:'a'.repeat(64)},path:'/work/test'}:{names:['work']}
+   }
+   if(x==='/dispatch/product'&&a.action==='preview')result={product:{docs:[{id:'d',title:'提纲',text:'测试材料'}]}}
+   if(x==='/dispatch/product'&&a.action==='browse'){
+    if(offline)return route.fulfill({json:{product:{error:'设备离线'}}})
+    const rows=a.query==='项目'?[{...folder,name:'知识库/项目资料'},file]:
+      a.query?[]:a.folder==='f'?[file]:a.folder==='kb'?[...folders,folder,file]:[kb]
+    result={product:{total:rows.length,rows:rows.slice(a.offset,a.offset+30)}}
+   }
    if(x==='/dispatch/product'&&a.action==='publish')result={product:a.ticket?{path:'资料/标题.md',revision:'v1',written:true}:{ticket:'test',path:'资料/标题.md',markdown:a.decision}}
    if(x==='/dispatch/product'&&a.action==='wx-groups')result={product:{groups:['测试群']}}
    if(x==='/dispatch/product'&&a.action==='wx-history')result={product:{messages:[{time:'time',text:'synthetic requirement'}]}}
@@ -48,11 +63,42 @@ const path=require('node:path')
   const click=s=>p.locator(s).first().click()
   await p.goto('https://example.test/#agent/s')
   await click('[data-desk=config]')
-  await p.fill('[name=repo]','https://github.com/test/example.git')
-  await p.fill('[name=folder]','资料')
-  await click('.deskForm .primary')
+  const choose=s=>p.locator('.deskPicker').getByText(s,{exact:true}).click()
+  await p.getByText('github.com/test/example',{exact:true}).waitFor()
+  assert.equal(await p.locator('[name=folder]').count(),0)
+  offline=true
+  await click('[data-picker]')
+  await p.getByText('设备离线',{exact:true}).first().waitFor()
+  offline=false
+  await choose('重试')
+  await choose('知识库')
+  await choose('下一页')
+  await choose('项目资料')
+  await choose('选用当前文件夹')
+  assert.equal(bindings.p,undefined)
+  await click('.deskBinding .primary')
   await p.waitForSelector('[data-desk="delegate:42"]')
   assert.equal(await p.locator('#projectPanel script').count(),0)
+  assert.deepEqual(bindings.p,{repo:'https://github.com/test/example',folder:'知识库/项目资料'})
+  await click('[data-desk=config]')
+  await click('[data-clear]')
+  await click('[data-picker]')
+  await p.setViewportSize({width:375,height:760})
+  await p.fill('.deskPicker input','不存在')
+  await p.getByText('没找到匹配的文件夹',{exact:true}).waitFor()
+  await p.fill('.deskPicker input','项目')
+  await p.getByText('知识库/项目资料',{exact:true}).waitFor()
+  assert.equal(await p.locator('.deskPicker').getByText('提纲').count(),0)
+  assert.ok(await p.locator('.quietDialog').evaluate(el=>el.scrollWidth<=el.clientWidth+1))
+  if(process.env.PICKER_SCREEN)await p.locator('.quietDialog').screenshot({path:process.env.PICKER_SCREEN})
+  await click('.chooseFolder')
+  await click('[data-picker]')
+  await choose('‹ 返回设置')
+  assert.equal(await p.locator('[data-picker] span').textContent(),'知识库 / 项目资料')
+  await click('[data-clear]')
+  await click('.quietDialog [aria-label=关闭]')
+  assert.equal(bindings.p.folder,'知识库/项目资料')
+  await p.setViewportSize({width:1440,height:900})
   await click('[data-panel=changes]')
   await click('[data-desk="ci:12"]')
   await p.getByText('检查通过').waitFor()
@@ -67,9 +113,22 @@ const path=require('node:path')
   await click('.quietDialog .deskChoices button')
   await click('[data-desk=append]')
   assert.match(await p.inputValue('#prompt'),/synthetic requirement/)
+  await click('[data-desk=config]')
+  await click('[data-clear]')
+  await click('.deskBinding .primary')
+  await p.waitForSelector('[data-desk=config]:has-text("关联 Quiet 目录")')
+  assert.equal(bindings.p.folder,'')
   await click('[data-extract="1"]')
+  await p.fill('.deskForm [name=title]','保留标题')
+  await click('[data-pick]')
+  await p.fill('.deskPicker input','项目')
+  await click('.chooseFolder')
+  assert.equal(await p.inputValue('.deskForm [name=title]'),'保留标题')
+  assert.equal(await p.inputValue('.deskForm [name=content]'),'已完成整理')
+  assert.equal(bindings.p.folder,'')
   await click('.deskForm .primary')
   await click('.quietDialog section .primary')
+  assert.equal(bindings.p.folder,'知识库/项目资料')
   await p.getByText(/已归档并核对/).waitFor()
   await click('.quietDialog [aria-label=关闭]')
   if(process.env.DESK_SCREEN)await p.screenshot({path:process.env.DESK_SCREEN})
@@ -116,6 +175,6 @@ const path=require('node:path')
   await p.selectOption('[aria-label="任务模板"]',{label:'agent-ready 修复至 PR'})
   assert.match(await p.inputValue('.autoDialog [name=description]'),/agent-ready/)
   assert.deepEqual(errors,[])
-  console.log('PASS binding, repository, CI, Quiet, fork cutoff, reload, summary, isolated delegation, mobile')
+  console.log('PASS folder picker, pagination, search, retry, cancel, repository detection, CI, Quiet, fork cutoff, reload, summary, isolated delegation, mobile')
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1})

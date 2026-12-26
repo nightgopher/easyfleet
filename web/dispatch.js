@@ -1913,7 +1913,19 @@ const dispatch = (() => {
   function attachDesk(){
     if(typeof window==='undefined'||!window.projectDesk)return
     desk=window.projectDesk({call,dialog:quietDialog,chat,rootOf,caption,live,tool,host,historyList,
-      ctx:()=>({project:projectID,suggested:projectByID(projectID)?.title==='EasyFleet'?'https://github.com/nightgopher/easyfleet':'',canManage:ownProject(projectByID(projectID)),root:rootOf(current),timeline,runtimes,selected,dirs:dirs()}),
+      ctx:()=>({project:projectID,canManage:ownProject(projectByID(projectID)),root:rootOf(current),timeline,runtimes,selected,dirs:dirs()}),
+      projectRepo:async()=>{
+        if(resourceError)throw Error(resourceError)
+        const safe=url=>typeof url==='string'&&/^https:\/\/[\w.-]+(?:\/[\w][\w.-]*){2,}\/?$/.test(url)?url.replace(/\/$/,'').replace(/\.git$/,''):''
+        const links=resources.filter(x=>['github_repo','gitlab_repo'].includes(x.resource_type))
+        if(links.length)return links.length===1?safe(links[0].resource_ref?.url):''
+        const dir=localDir()
+        if(!dir||!live(selected))return ''
+        const {parts,git}=await inspectDir(dir)
+        if(!git.repo||dir!==localDir())return ''
+        const {url}=await call('/folders',{daemon:dir.daemon_id,parts,op:'origin',repo:git.repo})
+        return dir===localDir()?safe(url):''
+      },
       configFor:r=>{
         const a=agents.find(a=>privatePreset(a,r)&&a.model)
         return r.id===selected?.id?[model,effort]:[a?.model||'',a?.thinking_level||'']
@@ -1936,9 +1948,9 @@ const dispatch = (() => {
     })
   }
   async function deskArchive(text,file='',name=''){
-    const p=projectByID(projectID),r=deskSource(),folder=desk?.binding(projectID).folder
+    const p=projectByID(projectID),r=deskSource(),previous=desk.binding(projectID)
+    let folder=previous.folder,bound=!!folder
     if(!ownProject(p)||!r)return toast('请先选择私有项目和 Quiet 来源')
-    if(!folder&&!file)return toast('请先在右侧「资料」关联 Quiet 项目子目录')
     const {body,status,dialog}=quietDialog(file?'文档快照 · '+name:'新建 Quiet 文档')
     if(file){
       status.textContent='正在读取附件…'
@@ -1947,10 +1959,26 @@ const dispatch = (() => {
     }
     body.innerHTML='<form class="deskForm">'+(file?'<div class="deskTools"><button type="button" data-cite>引用选中内容</button><small>原附件保留为交付快照</small></div>':'')+
       '<label>标题<input name="title" maxlength="90" required></label><label>正文<textarea name="content" rows="10" required></textarea></label>'+
-      '<small>'+esc(host(r))+' · '+esc(folder||'请先在资料页关联 Quiet 文件夹')+'</small><button class="primary" '+(!folder?'disabled':'')+'>预览新建位置</button></form><section hidden></section>'
+      '<small data-destination></small><button type="button" data-pick>'+icon('folder')+'选择 Quiet 文件夹</button>'+
+      '<button class="primary">预览新建位置</button></form><section hidden></section>'
     const form=body.firstChild,area=form.elements.content,preview=body.lastChild
     form.elements.title.value=name.replace(/\.(md|txt)$/i,'')||text.split('\n')[0].replace(/^#+\s*/,'').slice(0,46)
     area.value=text
+    const pick=form.querySelector('[data-pick]'),submit=form.querySelector('.primary')
+    function destination(){
+      form.querySelector('[data-destination]').textContent=(r.name?host(r):'未连接')+(folder?' · '+folder:'')
+      pick.hidden=bound;submit.hidden=!folder
+      pick.lastChild.textContent=folder?'更换文件夹':'选择 Quiet 文件夹'
+      submit.textContent=bound?'预览新建位置':'保存项目关联并预览'
+    }
+    destination()
+    pick.onclick=()=>{
+      status.textContent=''
+      desk.folderPicker(dialog,body,p.id,r,folder,path=>{
+        if(path)folder=path
+        destination();pick.focus()
+      })
+    }
     if(file)form.querySelector('[data-cite]').onclick=()=>{
       const snippet=area.value.slice(area.selectionStart,area.selectionEnd)||area.value
       if(snippet.length>4000)return status.textContent='请先选中 4000 字以内的片段'
@@ -1961,6 +1989,11 @@ const dispatch = (() => {
     async function send(opts){
       form.inert=preview.inert=true;status.textContent=opts.ticket?'写入并核对…':'正在预览…'
       try{
+        if(!bound){
+          await desk.saveBinding(p.id,previous.repo,folder,previous)
+          bound=true;destination()
+          if(!dialog.open)return
+        }
         const res=await quietAction(r,p.id,{action:'publish',folder,...opts})
         if(!dialog.open)return
         if(res.written){body.textContent='已归档并核对 · '+res.path+' · '+res.revision;status.textContent='';return}
@@ -1974,6 +2007,8 @@ const dispatch = (() => {
     }
     form.onsubmit=e=>{
       e.preventDefault()
+      if(!folder||form.hidden)return
+      if(p.id!==projectID||deskSource()?.daemon_id!==r.daemon_id)return status.textContent='来源已变更，请重新打开'
       if(new TextEncoder().encode(area.value).length>13500)return status.textContent='请精简至 13.5 KB 内，原附件保持不变'
       send({destination:form.elements.title.value.trim(),decision:area.value})
     }

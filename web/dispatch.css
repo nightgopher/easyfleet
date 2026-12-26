@@ -578,3 +578,22 @@ dialog.quietDialog{width:min(570px,94vw);max-height:88dvh;margin:auto;padding:22
 #projectPanel .deskTools button{font-size:12px;padding:4px 6px;background:#0c987610}
 .deskPreview{font-size:13px;padding:12px;background:#0c98760c;border-radius:10px;white-space:pre-wrap;overflow-wrap:anywhere}
 @media(max-width:540px){.deskChoices .deskRuntime{grid-template-columns:minmax(0,1fr) auto}.deskChoices .deskRuntime label{grid-column:1/-1}.deskForm label{margin-top:4px}}
+.deskBinding,.deskForm:has([data-destination]){border:0;padding:0 0 4px}
+.deskBinding{gap:8px;font-size:14px}
+.deskForm [data-destination]{overflow-wrap:anywhere}
+.deskForm [data-pick]{border:1px solid var(--line);color:var(--accent)}
+.deskBinding .deskBar{margin:6px 0 0;min-height:32px}
+.deskBinding .deskBar button,.deskBinding [data-repository] button,.deskPicker button{color:var(--accent);font-size:13px}
+.deskBinding [data-picker],.deskBinding [data-repository]{display:flex;align-items:center;gap:10px;width:100%;min-width:0;text-align:left;padding:10px 12px;min-height:46px;border:1px solid var(--line);border-radius:10px}
+.deskBinding [data-repository]:has(input){padding:0;border:0}
+.deskBinding span{flex:1;min-width:0;overflow-wrap:anywhere}
+.deskBinding svg{flex:none;width:18px;height:18px;color:var(--accent)}
+.deskBinding .primary{margin-top:12px}
+.deskPicker .quietTrail{display:flex;flex-wrap:wrap;align-items:center;gap:6px;overflow-wrap:anywhere}
+.deskPicker .quietTrail button:last-child{margin-left:auto}
+.deskPicker .quietRows{min-height:86px;font-size:14px;color:var(--sub);overflow-wrap:anywhere}
+.deskPicker .quietRows div button{color:var(--ink);font-size:14px}
+.deskPicker .quietRows div .chooseFolder{flex:none;padding:7px 12px;background:#0c987610;color:var(--accent);font-size:13px}
+.deskPicker .quietRows svg{color:var(--accent)}
+.deskBinding [data-picker]:hover,.deskPicker .quietRows button:hover{background:#0c987610}
+.deskBinding button[hidden]{display:none}
