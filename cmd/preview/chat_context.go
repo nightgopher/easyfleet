@@ -208,5 +208,5 @@ func forwardChat(w http.ResponseWriter, r *http.Request, mc http.Handler, id, fi
 	r.ContentLength = int64(len(data))
 	r.Header.Del("Content-Length")
 	r.GetBody = nil
-	mc.ServeHTTP(w, r)
+	trackedChat(w, r, mc, target.Owner, id)
 }

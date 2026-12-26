@@ -46,3 +46,32 @@ self.addEventListener('fetch',event=>{
 <style>body{margin:0;display:grid;place-items:center;min-height:100dvh;font:16px/1.7 system-ui;color:#182625;background:#f5f8f7}main{margin:24px;max-width:22em}b,a{color:#087962}h1{font-size:24px}a{display:inline-block;padding:10px 24px;border-radius:12px;color:white;background:#087962;text-decoration:none}</style>
 <main><b>EasyFleet</b><h1>暂时无法连接工作台</h1><p>请检查网络和 Tailscale 私网连接。恢复后，请先查看原会话的任务状态，避免重复发送。</p><a href="/">重新连接</a></main></html>`,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store'}})))
 })
+
+// Only opaque IDs and a terminal state arrive here. Never follow a supplied URL.
+self.addEventListener('push',event=>{
+  let data
+  try{data=event.data.json()}catch{return}
+  if(data?.state==='test'){
+    event.waitUntil(self.registration.showNotification('EasyFleet · 测试通知',{body:'这台设备可以接收会话提醒',tag:'easyfleet-test',icon:'/icon-192.png'}))
+    return
+  }
+  const id=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+  if(!id.test(data?.session)||!id.test(data.task)||!['done','failed'].includes(data.state))return
+  event.waitUntil(Promise.all([
+    self.registration.showNotification(data.state==='done'?'EasyFleet · 会话已完成':'EasyFleet · 执行异常',{
+      body:'轻点查看这轮执行结果',tag:'task-'+data.task,icon:'/icon-192.png',data:{session:data.session}
+    }),
+    self.clients.matchAll({type:'window'}).then(list=>list.forEach(c=>c.postMessage('activity')))
+  ]))
+})
+self.addEventListener('notificationclick',event=>{
+  event.notification.close()
+  if(event.notification.tag==='easyfleet-test'){event.waitUntil(self.clients.openWindow('/'));return}
+  const id=event.notification.data?.session
+  if(!/^[a-f0-9-]{36}$/.test(id))return
+  const dest=new URL('/#agent/'+id,self.location.origin).href
+  event.waitUntil(self.clients.matchAll({type:'window'}).then(list=>{
+    const existing=list.find(c=>c.url===dest)
+    return existing?existing.focus():self.clients.openWindow(dest)
+  }))
+})
