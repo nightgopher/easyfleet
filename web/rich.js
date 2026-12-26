@@ -1,6 +1,7 @@
 'use strict'
 window.fleetRich=(()=>{
-  const md=window.FleetMarkdown({html:false,breaks:true})
+  const md=window.FleetMarkdown({html:false,breaks:true,linkify:true})
+  md.linkify.set({fuzzyLink:false,fuzzyEmail:false})
   const escape=md.utils.escapeHtml
   md.validateLink=url=>/^https?:\/\//i.test(url)
   md.renderer.rules.link_open=(tokens,i,opts,env,self)=>{
