@@ -103,7 +103,13 @@ type forgeTestTransport func(*http.Request) (*http.Response, error)
 
 func (f forgeTestTransport) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 func TestDeskForge(t *testing.T) {
-	t.Setenv("FLEET_GITLAB_HOST", "git.example.test")
+	t.Setenv("FLEET_GITLAB_HOST", "git.example.test, git.second.test")
+	if host, repoPath, ok := splitRepo("https://git.second.test/group/sub/repo"); !ok || host != "git.second.test" || repoPath != "group/sub/repo" {
+		t.Fatalf("multi-host gitlab failed: %q %q %v", host, repoPath, ok)
+	}
+	if _, _, ok := splitRepo("https://git.unlisted.test/org/repo"); ok {
+		t.Fatal("unlisted gitlab host allowed")
+	}
 	for _, bad := range []string{"https://github.com/a/..", "https://github.com/a/b?a", "https://github.com@localhost/a/b", "https://127.0.0.1/a/b", "http://github.com/a/b", "https://github.com/a/b%2Fc", "https://gitlab.com/org/../repo"} {
 		if _, _, ok := splitRepo(bad); ok {
 			t.Fatal(bad)

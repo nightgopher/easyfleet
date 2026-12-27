@@ -56,6 +56,18 @@ var deskLock sync.Mutex
 var repoPart = regexp.MustCompile(`^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,119}$`)
 var gitlabHost = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]*[a-z0-9]$`)
 
+func allowedGitLabHost(host string) bool {
+	if !gitlabHost.MatchString(host) {
+		return false
+	}
+	for _, entry := range strings.Split(os.Getenv("FLEET_GITLAB_HOST"), ",") {
+		if strings.EqualFold(strings.TrimSpace(entry), host) && entry != "" {
+			return true
+		}
+	}
+	return false
+}
+
 func splitRepo(raw string) (string, string, bool) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.User != nil || u.Host == "" || raw != "https://"+u.Host+u.Path || len(raw) > 400 {
@@ -77,7 +89,7 @@ func splitRepo(raw string) (string, string, bool) {
 		}
 	case "gitlab.com":
 	default:
-		if !gitlabHost.MatchString(u.Host) || u.Host != os.Getenv("FLEET_GITLAB_HOST") {
+		if !allowedGitLabHost(u.Host) {
 			return "", "", false
 		}
 	}
