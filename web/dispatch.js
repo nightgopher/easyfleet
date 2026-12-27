@@ -3059,12 +3059,49 @@ const dispatch = (() => {
     const zipName=/\.zip$/i.test(rootName)?rootName:rootName+'.zip'
     return new File([...localParts,...centralParts,eocd],zipName,{type:'application/zip'})
   }
+  async function compressImage(file){
+    if(!imageName(file.name)||/\.gif$/i.test(file.name)||file.size<=512*1024)return file
+    if(typeof createImageBitmap!=='function'||typeof document==='undefined'||typeof document.createElement!=='function')return file
+    let bmp
+    try{
+      bmp=await createImageBitmap(file)
+      const maxDim=2400,scale=Math.min(1,maxDim/Math.max(bmp.width||1,bmp.height||1))
+      const w=Math.max(1,Math.round(bmp.width*scale)),h=Math.max(1,Math.round(bmp.height*scale))
+      const canvas=document.createElement('canvas')
+      canvas.width=w;canvas.height=h
+      const ctx=canvas.getContext?.('2d')
+      if(!ctx||typeof canvas.toBlob!=='function')return file
+      ctx.drawImage(bmp,0,0,w,h)
+      const toBlob=type=>new Promise(resolve=>canvas.toBlob(b=>resolve(b),type,0.86))
+      let blob=await toBlob('image/webp')
+      if(!blob||blob.type!=='image/webp')blob=await toBlob('image/jpeg')
+      if(!blob||!blob.size||blob.size>=file.size*0.85)return file
+      const ext=blob.type==='image/webp'?'.webp':'.jpg'
+      const stem=file.name.replace(/\.[^.]+$/,'')||'image'
+      return new File([blob],stem+ext,{type:blob.type,lastModified:file.lastModified})
+    }catch{return file}
+    finally{bmp?.close?.()}
+  }
   function setupFiles(box){
     const input=$('#fileInput'),form=$('#compose')
     if(!input)return
     $('#citeKnowledge').onclick=()=>knowledgeDialog(true)
+    const citePath=$('#citePath')
+    if(citePath)citePath.onclick=()=>{
+      if(busy||!selected||!live(selected)||isProduct(selected))return
+      browseDirectory(selected,(_parts,localPath)=>{
+        if(!localPath)return
+        const token='`'+localPath+'`'
+        const cur=box.value
+        box.value=cur?(cur.endsWith('\n')||cur.endsWith(' ')?cur+token:cur+'\n'+token):token
+        drafts.set(draftKey(),box.value)
+        box.oninput?.()
+        box.focus()
+        toast('已引用设备路径（免上传）')
+      })
+    }
     $('#addFile').onclick=()=>input.click()
-    function add(items,key=draftKey()){
+    function commitFiles(items,key){
       if(busy)return
       const files=[...(fileDrafts.get(key)||[])]
       for(const file of items){
@@ -3079,6 +3116,13 @@ const dispatch = (() => {
       }
       fileDrafts.set(key,files)
       if(key===draftKey()){resetRoute();state();box.focus()}
+    }
+    function add(items,key=draftKey()){
+      if(busy)return
+      const list=[...items]
+      const needsCompress=typeof createImageBitmap==='function'&&list.some(f=>imageName(f.name)&&!/\.gif$/i.test(f.name)&&f.size>512*1024)
+      if(!needsCompress){commitFiles(list,key);return}
+      Promise.all(list.map(f=>compressImage(f))).then(out=>commitFiles(out,key))
     }
     async function addDroppedEntries(entries){
       if(busy)return
@@ -3297,7 +3341,7 @@ const dispatch = (() => {
     for(const t of sentPrompts)push(t)
     return list
   }
-  const writerHTML=()=>'<div class="writer"><div id="turnQueue" hidden></div><form id="compose"><input id="fileInput" hidden type="file" multiple accept=".png,.jpg,.jpeg,.webp,.gif,.mp4,.mov,.webm,.m4v,.mp3,.wav,.m4a,.ogg,.pdf,.txt,.md,.json,.log,.csv,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip"><div id="fileTray" hidden></div><div class="voiceRow"><textarea id="prompt" rows="1" maxlength="16000" placeholder="描述任务，或直接提问…" aria-label="给选定设备发送任务"></textarea><button type="button" id="voiceMic" aria-label="语音输入" title="语音输入 · 通过 Magpie 转成草稿"><svg width="21" height="21" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3"/></svg></button></div><div id="voiceBar" hidden><span id="voiceLabel" role="status"></span><button type="button" id="voiceCancel">取消</button><button type="button" id="voiceFinish">转文字</button></div><div id="recommendation" role="status" hidden></div><div class="controlbar"><button type="button" id="addFile" aria-label="添加图片或文件" title="粘贴、拖入文件或文件夹，或选择附件，图片不超过 8 MB，视频和文件不超过 50 MB">'+icon('plus')+'</button><button type="button" id="citeKnowledge" hidden title="引用项目知识" aria-label="引用项目知识">知识</button><button id="mobileSettings"  type="button" aria-label="执行设置" aria-haspopup="dialog"></button><div id="choices"></div><button id="steerTurn" type="button" title="尝试补充到本轮，若已结束则作为新消息发送" hidden>立即补充</button><button id="submitTask" type="submit" aria-label="发送任务"></button><button type="button" id="stopTurn" title="停止当前执行" aria-label="停止当前执行" hidden><span class="square"></span></button></div></form><div class="under"><span id="feedback" role="status"></span><small><span id="keyHint">Enter 发送 · Shift + Enter 换行 · ↑↓ 历史输入</span></small></div><details class="routeLog"><summary>调度记录 · 本机最近 30 条</summary><div id="routeHistory"></div></details></div>'
+  const writerHTML=()=>'<div class="writer"><div id="turnQueue" hidden></div><form id="compose"><input id="fileInput" hidden type="file" multiple accept=".png,.jpg,.jpeg,.webp,.gif,.mp4,.mov,.webm,.m4v,.mp3,.wav,.m4a,.ogg,.pdf,.txt,.md,.json,.log,.csv,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.zip"><div id="fileTray" hidden></div><div class="voiceRow"><textarea id="prompt" rows="1" maxlength="16000" placeholder="描述任务，或直接提问…" aria-label="给选定设备发送任务"></textarea><button type="button" id="voiceMic" aria-label="语音输入" title="语音输入 · 通过 Magpie 转成草稿"><svg width="21" height="21" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" fill="none" aria-hidden="true"><rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3"/></svg></button></div><div id="voiceBar" hidden><span id="voiceLabel" role="status"></span><button type="button" id="voiceCancel">取消</button><button type="button" id="voiceFinish">转文字</button></div><div id="recommendation" role="status" hidden></div><div class="controlbar"><button type="button" id="addFile" aria-label="添加图片或文件" title="粘贴、拖入文件或文件夹，或选择附件，图片不超过 8 MB，视频和文件不超过 50 MB">'+icon('plus')+'</button><button type="button" id="citeKnowledge" hidden title="引用项目知识" aria-label="引用项目知识">知识</button><button type="button" id="citePath" hidden title="引用执行设备上的本地文件夹路径（免上传，无大小限制）" aria-label="引用设备目录">目录</button><button id="mobileSettings"  type="button" aria-label="执行设置" aria-haspopup="dialog"></button><div id="choices"></div><button id="steerTurn" type="button" title="尝试补充到本轮，若已结束则作为新消息发送" hidden>立即补充</button><button id="submitTask" type="submit" aria-label="发送任务"></button><button type="button" id="stopTurn" title="停止当前执行" aria-label="停止当前执行" hidden><span class="square"></span></button></div></form><div class="under"><span id="feedback" role="status"></span><small><span id="keyHint">Enter 发送 · Shift + Enter 换行 · ↑↓ 历史输入</span></small></div><details class="routeLog"><summary>调度记录 · 本机最近 30 条</summary><div id="routeHistory"></div></details></div>'
   function setupWriter(key,text){
     const box=$('#prompt')
     box.value=text
@@ -3595,6 +3639,11 @@ const dispatch = (() => {
       cite.disabled=busy||readingSession
       const draft=knowledgeDrafts.get(knowledgeKey()),count=draft&&draft.ids.length+(draft.quiet?.length||0)
       cite.textContent=count?'引用 '+count:'知识'
+    }
+    const citePath=$('#citePath')
+    if(citePath){
+      citePath.hidden=!selected||!live(selected)||isProduct(selected)
+      citePath.disabled=busy||readingSession
     }
     showFiles();queueControls()
     $('#feedback').textContent=readError|| (busy?'正在提交…':stop?activeTasks.length>1?activeTasks.length+' 台设备执行中 · 可停止本轮':({queued:'排队中',waiting_local_directory:'等待目录空闲',dispatched:'已派发'}[pending.status]||'执行中')+' · '+(pending.source?labelFor(pending.source):selected?host(selected):'远端'):readingSession?'正在同步会话…':reason||(auto()?'':[contextLabel(),discovery||projectIssue,isProduct(selected)?(projectID?'产品讨论 · 发送时附上已选项目资料，可在 Agent 配置中查看':'产品讨论 · 临时工作区不加载项目资料'):isEA(selected)?'EasyAgent 采用非交互模式，需审批的操作不会自动放行':!current?'按所选工具权限执行':''].filter(Boolean).join(' · ')))

@@ -39,6 +39,17 @@ func TestFleetImages(t *testing.T) {
 			t.Fatal("unsafe file")
 		}
 	}
+	task.ChatMessageAttachments = []ChatAttachmentMeta{{ID: "ag1", ContentType: "image/png"}}
+	agPaths, err := c.fleetImages(context.Background(), &task, "antigravity", dir)
+	if err != nil || len(agPaths) != 1 || len(task.ChatMessageAttachments) != 0 {
+		t.Fatal("antigravity preload", agPaths, err)
+	}
+	if note := fleetAntigravityImagesPrompt("antigravity", agPaths); !strings.Contains(note, agPaths[0]) {
+		t.Fatal("missing antigravity image prompt", note)
+	}
+	if fleetAntigravityImagesPrompt("codex", agPaths) != "" {
+		t.Fatal("unexpected prompt for codex")
+	}
 	task.ChatMessageAttachments = []ChatAttachmentMeta{{ID: "bad", ContentType: "image/png"}}
 	if _, err := c.fleetImages(context.Background(), &task, "codex", dir); err == nil {
 		t.Fatal("silently dropped image")

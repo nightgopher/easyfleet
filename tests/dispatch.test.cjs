@@ -53,7 +53,7 @@ async function setup({status=200,history=false,auto=false,background=false,onToa
   }
   let tick,retry
   if(background)$('#expertPicker').isConnected=true
-  const context=vm.createContext({$,fetch,TextEncoder,AbortSignal,File,Blob,Uint8Array,Uint32Array,DataView,CompressionStream,Response,window:{fleetApiOrigin:"https://scheduler.example",addEventListener(){}},date:String,tile:String,setTimeout(fn){retry=fn},view:{},pages:{},document:{createElement:()=>({lastChild:{},prepend(){}}),cookie:'',body:{dataset:{}},addEventListener(){}},
+  const context=vm.createContext({$,fetch,TextEncoder,AbortSignal,File,Blob,Uint8Array,Uint32Array,DataView,CompressionStream,Response,window:{fleetApiOrigin:"https://scheduler.example",addEventListener(){}},date:String,tile:String,setTimeout(fn){retry=fn},view:{},pages:{},document:{createElement:()=>({firstChild:{},lastChild:{},setAttribute(){},prepend(){}}),cookie:'',body:{dataset:{}},addEventListener(){}},
     page:'agent',id:'',setInterval(fn){tick=fn},clearTimeout,online:()=>[],esc:String,icon:String,dot:String,go(){},toast:onToast||assert.fail})
   vm.runInContext(fs.readFileSync(__dirname+'/../web/dispatch.js','utf8')+';globalThis.app=dispatch',context)
   const app=context.app
@@ -340,4 +340,32 @@ test('dropping a folder zips nested files with UTF-8 paths and ignores OS junk',
   await new Promise(r=>setTimeout(r,20))
   assert.equal($('#fileTray')._files.length,2)
   assert.ok(toasts.some(t=>/文件夹「空目录」为空，未添加/.test(t)))
+})
+
+test('large screenshots auto-compress to webp and citePath is available for online runtimes',async()=>{
+  const {$,context,ready}=await setup({onToast:()=>{}})
+  assert.equal($('#citePath').hidden,false)
+  let drew=false
+  context.createImageBitmap=async()=>({width:3200,height:2000,close(){}})
+  context.FileReader=class{readAsDataURL(){setImmediate(()=>{this.result='data:image/webp;base64,AA==';this.onload?.()})}}
+  const origCreate=context.document.createElement
+  context.document.createElement=tag=>{
+    if(tag==='canvas'){
+      return {
+        width:0,height:0,
+        getContext(){return {drawImage(){drew=true}}},
+        toBlob(cb,type){cb(new Blob([new Uint8Array(1024)],{type}))}
+      }
+    }
+    return origCreate(tag)
+  }
+  const bigPng=new File([new Uint8Array(700*1024)],'screenshot.png',{type:'image/png'})
+  $('#compose').ondrop({preventDefault(){},dataTransfer:{files:[bigPng],items:[]}})
+  for(let i=0;i<20&&!($('#fileTray')._files?.length);i++)await new Promise(r=>setTimeout(r,15))
+  await ready()
+  assert.equal(drew,true)
+  assert.equal($('#fileTray')._files.length,1)
+  assert.equal($('#fileTray')._files[0].file.name,'screenshot.webp')
+  assert.equal($('#fileTray')._files[0].file.type,'image/webp')
+  assert.equal($('#fileTray')._files[0].file.size,1024)
 })

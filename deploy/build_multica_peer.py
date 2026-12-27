@@ -137,6 +137,25 @@ func TestFleetChatLock(t *testing.T) {
     # Both the regular and the snapshot lock may be contended.
     if (source/'daemon.go').read_text().count(park)!=2: raise SystemExit('Unexpected wait paths')
     patch('daemon.go',[
+        ('func antigravitySupplementHookCommand(env *execenv.Environment) ([]string, bool) {\n\treturn workdirSupplementHookCommand(env, agent.AntigravityHooksInstallable, agent.AntigravityHookHelperArg)\n}', '''func antigravitySupplementHookCommand(env *execenv.Environment) ([]string, bool) {
+	return workdirSupplementHookCommand(env, agent.AntigravityHooksInstallable, agent.AntigravityHookHelperArg)
+}
+
+func fleetAntigravitySupplementHookCommand(task Task, env *execenv.Environment) ([]string, bool) {
+	if task.WorkspaceSlug == "easyfleet" && env != nil && env.LocalDirectory && runtime.GOOS != "windows" {
+		if agent.AntigravityHooksInstallable(env.WorkDir) != nil {
+			return nil, false
+		}
+		executable, err := resolveSelfExecutable()
+		if err != nil {
+			return nil, false
+		}
+		return []string{executable, agent.AntigravityHookHelperArg}, true
+	}
+	return antigravitySupplementHookCommand(env)
+}'''),
+        ('supplementHookCommand, supplementSupported = antigravitySupplementHookCommand(env)',
+         'supplementHookCommand, supplementSupported = fleetAntigravitySupplementHookCommand(task, env)'),
         ('d.beginActiveTaskSummary(task, provider)', '''task = fleetPlan(task,provider,d.cfg.DaemonID)
         d.beginActiveTaskSummary(task, provider)'''),
         ('taskLog.Info("local_directory: waiting on path mutex", "holder", holder)',
@@ -158,7 +177,7 @@ func TestFleetChatLock(t *testing.T) {
         if task.fleetReadOnly && usesCustomProfileCommand {return TaskResult{},fmt.Errorf("自定义命令无法保证只读执行")}
         stopPrepareLease := d.startTaskPrepareLeaseExtender(prepareCtx, task, taskLog)'''),
         (annotate,annotate+'\n errMsg = fleetMagpieFailure(task, provider, execOpts.Model, result.SessionID, fleetTurnStart, errMsg)'),
-        (fresh,fresh+'\n freshPrompt += fleetRecovery(ctx,task,agentEnv)+fleetBrief(task,localAssignment)'),
+        (fresh,fresh+'\n freshPrompt += fleetRecovery(ctx,task,agentEnv)+fleetBrief(task,localAssignment)+fleetAntigravityImagesPrompt(provider,fleetImages)'),
         (selection,'thinkingLevel = fleetThinkingLevel(task, provider, thinkingLevel)\n'+selection),
         (start,'''imageProvider:=provider
         if usesCustomProfileCommand && (provider=="pi" || provider=="claude") {
@@ -170,14 +189,16 @@ func TestFleetChatLock(t *testing.T) {
         fleetImages, imageErr := d.client.fleetImages(ctx, &task, imageProvider, taskTempDir)
         if imageErr!=nil {return TaskResult{},imageErr}
         '''+start),
-        (opts,'prompt += fleetRecovery(ctx,task,agentEnv)+fleetBrief(task,localAssignment)\n fleetTurnStart := time.Now()\n'+opts+'\nFleetImages: fleetImages, FleetReadOnly: task.fleetReadOnly,'),
+        (opts,'prompt += fleetRecovery(ctx,task,agentEnv)+fleetBrief(task,localAssignment)+fleetAntigravityImagesPrompt(provider,fleetImages)\n fleetTurnStart := time.Now()\n'+opts+'\nFleetImages: fleetImages, FleetReadOnly: task.fleetReadOnly,'),
     ])
     agent=server/'pkg/agent'
     field='type ExecOptions struct {'
     patch('agent.go',[(field,field+'\n FleetImages []string\n FleetReadOnly bool')],agent)
     marker='turnParams := map[string]any{'
     turn='codexTurnInput(turnPrompt, opts.ResumeExpected, resumed, opts.ResumeContinuityNotice)'
-    patch('codex.go',[(turn,'fleetInput'),
+    patch('codex.go',[
+        ('defaultCodexHandshakeTimeout           = 30 * time.Second', 'defaultCodexHandshakeTimeout           = 60 * time.Second'),
+        (turn,'fleetInput'),
         ('applyCodexReasoningEffort(turnParams, opts.ThinkingLevel)', '''fleetReadPolicy(turnParams,opts)
         applyCodexReasoningEffort(turnParams, opts.ThinkingLevel)'''),(marker,'fleetInput := '+turn+'''
         for _, path := range opts.FleetImages {
