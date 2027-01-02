@@ -1,6 +1,6 @@
 # EasyFleet 如何复用 Multica 的调度能力
 
-2026-12-14 · 接入前的源码评估。现行方案见[部署与回滚](deployment.md)。基线为 [Multica v0.15.1](https://github.com/multica-ai/multica/tree/v0.15.1)，提交 ad2c3d2f2bed6d0e07b7bb53973fab090d00680e。
+2026-12-14 · 接入前的源码评估。现行方案见[执行架构](execution-architecture.md)和[部署与回滚](deployment.md)。基线为 [Multica v0.15.1](https://github.com/multica-ai/multica/tree/v0.15.1)，提交 ad2c3d2f2bed6d0e07b7bb53973fab090d00680e。
 
 ## 建议
 

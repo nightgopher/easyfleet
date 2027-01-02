@@ -23,6 +23,8 @@
 
 ## 模块和数据流
 
+[执行架构](execution-architecture.md)说明各组件的职责和后续迁移计划。
+
 1. `web/dispatch.js` 和 `web/desk.js` 根据设备上报的 `easyfleet-layerfs-v1` 显示入口。新执行端还通过 `easyfleet-layerfs-scoped-v1` 和项目 ID 的 SHA-256 前 12 字节匹配项目，不上报路径和 Store 名。项目标记只用于选择界面默认值。设备端始终校验项目 ID 和真实目录。请通过 HTTPS 或本机 localhost 使用工作台，以便浏览器使用 Web Crypto。为限制请求头大小，配置超过 64 个项目时沿用显式选择模式。只有旧版通用标记的设备也需手选 LayerFS。
 2. `deploy/multica/schedule.go.tmpl` 在获取原目录锁之前确定执行方式。LayerFS 任务清除上次执行的工作目录、模型会话指针和检出提示。只使用 EasyFleet 项目直接对话，不接管 Issue、自动化或其他工作区。
 3. `deploy/multica/layerfs.go.tmpl` 核对项目、设备真实路径和本地授权，从 main 分叉或复用会话分支。用独占目录 `run-<分支名>` 防止并发进入同一分支。同设备不同分支不等待原目录锁。
@@ -71,7 +73,9 @@ layerfs project init fleet/demo "$HOME/ef-sample"
 
 配置不随仓库发布。真实项目可从经审查的 Git 提交导出干净的代码快照，再单独初始化。确认导出内容没有敏感文件、符号链接或自动覆盖冲突的规则。原目录后续变更不会自动同步。使用导出或自动回退时，为每个并行任务预留一份导出目录和一份临时校验目录的空间。
 
-按[设备构建说明](deployment.md)编译定制 daemon。下面的验证会在临时目录初始化合成 Store，不启动线上任务。
+### 构建与验收
+
+按[设备构建说明](deployment.md#可选的私网构建与聊天资源)编译定制 daemon。`MULTICA_SERVER_DIR` 指向 Multica 提交 `ad2c3d2f2bed6d0e07b7bb53973fab090d00680e` 的 `server` 目录。`OUTPUT` 指向新的测试二进制路径，避免覆盖正在运行的程序。浏览器测试需要 Chrome 和 Playwright。下面的验证使用合成项目和模拟会话，不启动线上任务。
 
 ```sh
 export FLEET_TEST_LAYERFS_BIN="$(command -v layerfs)"
@@ -81,6 +85,12 @@ FLEET_TEST_LAYERFS_MOUNT=1 python3 deploy/build_multica_peer.py "$MULTICA_SERVER
 node tests/desk.browser.cjs
 node tests/directory.browser.cjs
 ```
+
+### 上线与回退
+
+先用合成项目验证一次完整流程。让两个会话分别写入不同的文件，检查两个分支名不同、原目录没有变化。再次打开其中一个会话，确认只能读到本分支的改动。试合并后检查文件清单，确认 LayerFS 的 `main` 仍停在原基线。未完成审核时不要运行发布命令。
+
+在 macOS 上，首次读写本机 NFS 挂载可能触发网络卷授权。请在执行设备核对系统提示中的请求进程。终端下成功不代表由 Multica 启动的进程也已获准。若读写超时，先按[现场恢复步骤](#单分支审查与恢复)核对挂载和占用目录，再重试。不能使用网络卷的设备可将 `mode` 设为 `export`。
 
 先升级空闲执行端，检查上报能力，再同步发布 `web/desk.js`、`web/dispatch.js`、`web/dispatch.css` 和 `web/mobile.css`。回退时先撤下入口，等队列和任务结束，确认现场已保存，移除配置并恢复原版执行端。保留 Store 以便审查。
 
