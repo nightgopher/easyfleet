@@ -2,15 +2,19 @@
 
 在工作台打开项目对话，选择「分叉 → LayerFS · 独立分支」，选一个内置 Codex，填写第一项要求。点「追加任务」可再写三项。检查发送的背景后确认。工作台逐个创建新会话并提交，实际并发数受执行设备和 Agent 配额限制。创建中断时先检查已有对话，避免重复派发。
 
-单个任务在「本条执行方式」选择 LayerFS，或输入 `/layerfs 修改要求`。同一对话、项目、Agent 和设备配置再次选择 LayerFS 时继续原分支。**每轮都要选择**，普通消息沿用原有调度规则，可能写入原目录。新对话从 LayerFS 的 main 开始，不继承父对话分支或本机未提交的改动。分叉时可以带上经确认的对话背景。
+单个任务在「本条执行方式」选择 LayerFS，或输入 `/layerfs 修改要求`。同一项目、Agent、设备和对话使用稳定的分支名。工作台根据当前会话自己的用户消息恢复执行方式，刷新后普通消息和排队消息会自动带上 `/layerfs`。切回「自动判断」时会提醒可能写入原目录。选「只读提问」只读取原项目，下一轮恢复分支。选「独立工作树」会切到 Git 工作流。其他客户端仍须逐条加前缀，交接和临时委派不继承分支。
+
+新对话从 LayerFS 的 main 开始，不继承父对话分支或本机未提交的改动。分叉时可以带上经确认的对话背景。
 
 ## 模块和数据流
 
 1. `web/dispatch.js` 和 `web/desk.js` 根据设备上报的 `easyfleet-layerfs-v1` 显示入口。设备能力仅代表已配置，具体项目授权在设备执行时核对。旧设备不要直接发送该命令。
 2. `deploy/multica/schedule.go.tmpl` 在获取原目录锁之前确定执行方式。LayerFS 任务清除上次执行的工作目录、模型会话指针和检出提示。只使用 EasyFleet 项目直接对话，不接管 Issue、自动化或其他工作区。
-3. `deploy/multica/layerfs.go.tmpl` 检查项目 ID、设备目录真实路径和设备端映射。为工作区、项目、Agent、对话的组合生成确定的分支名，使用 LayerFS 2.0.2 的 `branch fork` 和 `project export`。同名运行目录已存在就停止。整个流程不需要 NFS、FUSE 或跨设备复制。
-4. `deploy/build_multica_peer.py` 把导出目录交给 Multica 的执行环境，保留正常的任务领取、取消与消息回传。Codex 每轮使用 workspaceWrite，命令网络和提权关闭。这个设置只约束 Codex 沙箱，外部工具仍需独立授权。请只接入可信项目。
-5. 进程退出后先清理运行文件，再计算目录、文件内容和权限差异。使用带 `--expected` 的 `file apply` 一次提交到会话分支。再次导出该检查点，核对全树内容和权限，再检查本地目录没有变化才清理。无变化时复用原检查点。正常完成时回传分支和检查点。任务失败或取消时也会尝试保留部分进展。
+3. `deploy/multica/layerfs.go.tmpl` 核对项目、设备真实路径和本地授权，从 main 分叉或复用会话分支。用独占目录 `run-<分支名>` 防止并发进入同一分支。同设备不同分支不等待原目录锁。
+4. `deploy/multica/layerfs_mount.go.tmpl` 调用 `workspace mount --host`，验证返回的分支、检查点和挂载路径，使用独立进程读写并移除一个临时文件。原生路径不导出项目，也不逐文件计算基线哈希。macOS 使用本机 NFS，首次可能要求允许 Multica 访问网络卷。Linux 使用 FUSE。挂载和探测共限 25 秒，其中读写最多 8 秒。
+5. `deploy/build_multica_peer.py` 把独立目录交给 Multica，保留任务领取、取消与消息回传。Codex 使用 workspaceWrite，命令网络和提权关闭。沙箱只约束 Codex，外部工具仍需独立授权。仅接入可信项目。
+6. 进程结束且清理完运行文件后，原生模式用 `workspace status` 刷新写入，分页检查 `workspace changes`，用挂载时的版本执行 `workspace commit --expected`。再次核对分支头、挂载版本和未提交变更，确认干净后才卸载、释放独占目录。导出模式用 `file apply --expected` 提交差异，再导出检查点核对全树。两者都尝试保存失败和取消任务的部分进展。成功时回复附分支、检查点和实际模式。
+7. 工作台从选中分支的最新答复提取检查点，生成试合并命令。设备上的 `deploy/layerfs_review.py` 使用同一份配置和 Store，创建单独的审查分支。工作台不会直接运行本机命令。
 
 ## 启用
 
@@ -30,6 +34,7 @@ layerfs project init fleet/demo "$HOME/ef-sample"
 
 ```json
 {
+  "mode": "auto",
   "binary": "/opt/layerfs/bin/layerfs",
   "root": "/Users/example/ef-layerfs",
   "projects": {
@@ -41,19 +46,40 @@ layerfs project init fleet/demo "$HOME/ef-sample"
 }
 ```
 
-配置不随仓库发布。真实项目可从经审查的 Git 提交导出干净的代码快照，再单独初始化。确认导出内容没有敏感文件、符号链接或自动覆盖冲突的规则。原目录后续变更不会自动同步。为每个并行任务预留一份导出目录和一份临时校验目录的空间。
+| mode | 行为 |
+| --- | --- |
+| `auto`（已配置时的默认值） | 优先原生。明确不支持、不可用、容量不足或拒绝权限时可导出。探测失败需先确认卸载成功。 |
+| `mount` | 只使用原生挂载，失败即停。需要完整安装包中的配套 daemon。 |
+| `export` | 只使用目录导出，可保留第一版行为。 |
+
+挂载超时、已有同名工作区、结果不确定、任务已开始或检查点冲突时均不切换后端。不会退回原目录。旧配置升级若要维持导出方式，请显式设置 `export`。
+
+配置不随仓库发布。真实项目可从经审查的 Git 提交导出干净的代码快照，再单独初始化。确认导出内容没有敏感文件、符号链接或自动覆盖冲突的规则。原目录后续变更不会自动同步。使用导出或自动回退时，为每个并行任务预留一份导出目录和一份临时校验目录的空间。
 
 按[设备构建说明](deployment.md)编译定制 daemon。下面的验证会在临时目录初始化合成 Store，不启动线上任务。
 
 ```sh
-FLEET_TEST_LAYERFS_BIN="$(command -v layerfs)" python3 deploy/build_multica_peer.py "$MULTICA_SERVER_DIR" "$OUTPUT"
+export FLEET_TEST_LAYERFS_BIN="$(command -v layerfs)"
+python3 tests/layerfs_review_test.py
+# 仅在需要实际挂载的测试设备设置 FLEET_TEST_LAYERFS_MOUNT=1
+FLEET_TEST_LAYERFS_MOUNT=1 python3 deploy/build_multica_peer.py "$MULTICA_SERVER_DIR" "$OUTPUT"
 node tests/desk.browser.cjs
 node tests/directory.browser.cjs
 ```
 
-先升级空闲执行端，检查上报能力，再同步发布 `web/desk.js`、`web/dispatch.js` 和 `web/dispatch.css`。回退时先撤下入口，等队列和任务结束，确认现场已保存，移除配置并恢复原版执行端。保留 Store 以便审查。
+先升级空闲执行端，检查上报能力，再同步发布 `web/desk.js`、`web/dispatch.js`、`web/dispatch.css` 和 `web/mobile.css`。回退时先撤下入口，等队列和任务结束，确认现场已保存，移除配置并恢复原版执行端。保留 Store 以便审查。
 
-## 审查与恢复
+## 多分支试合并
+
+在父对话打开「汇总分支」，勾选同设备、同项目的已完成任务，点击「生成 LayerFS 试合并命令」。核对来源和检查点后，在该设备的 EasyFleet 代码目录运行命令，需要设置与执行端一致的 `FLEET_LAYERFS_CONFIG`。
+
+```sh
+python3 deploy/layerfs_review.py "$PROJECT_ID" "$BRANCH_A@$CHECKPOINT_A" "$BRANCH_B@$CHECKPOINT_B"
+```
+
+工具检查每个分支是否仍在指定版本，从当前 LayerFS main 建立 `review-*` 分支，为每个检查点建立固定版本的临时分支，按界面列出的顺序试合并。发生冲突、自动覆盖或版本不符时停止，不发布。保留审查分支及其 `-source-*` 分支供排查和复核，按设备保留策略清理。成功后输出文件清单、检查差异的 `inspect` 命令和单独的 `publish_after_review` 命令。后者仅供审核与测试通过后手动执行，锁定审查检查点并核对 main 基线。发布只改变 LayerFS main，之后新建的会话才从它开始，原会话分支继续沿用自己的进度。
+
+## 单分支审查与恢复
 
 在相同的 LAYERFS_ROOT 和 LAYERFS_CALLER 下，使用回复中的分支名和检查点核对结果。以下命令只读分支，在新目录导出指定版本。
 
@@ -65,6 +91,8 @@ layerfs project export fleet/demo "$REVIEW_DIR" --branch "$BRANCH" --at "$CHECKP
 
 按需把审核过的文件单独纳入 Git 分支并测试。执行端不自动发布 LayerFS main、不修改 Git 引用、不向原目录写回。LayerFS 检查点和 Git 提交各自维护。
 
-仅支持普通文件与目录，最多 100000 个条目，单次新增和修改文件总量上限 32 MiB。符号链接、特殊文件、`.git`、`.multica`、`.agent_context` 会阻止保存。请在结束前清理生成的临时依赖和构建产物。时间戳、扩展属性及硬链接关系不作为差异保存。
+导出模式仅支持普通文件与目录，最多 100000 个条目，单次新增和修改文件总量上限 32 MiB。符号链接、特殊文件、`.git`、`.multica`、`.agent_context` 会阻止保存。请在结束前清理生成的临时依赖和构建产物。时间戳、扩展属性及硬链接关系不作为差异保存。
 
-若执行中断、版本冲突或清理失败，检查配置根目录下的 `run-<分支名>`。先确认任务和子进程已退出，私下备份现场，检查运行辅助文件及凭据，再导出当前分支对比差异。写入后校验失败时分支可能已前进。人工保留所需修改并移走现场后才能重试，不要强制覆盖或直接删除。历史分支由设备管理员按保留策略管理。
+原生模式按变更路径检查，最多 100000 条，拒绝包含 `.git`、`.multica`、`.agent_context` 的变更。原始快照应排除这些文件。请在任务结束前关闭写入进程。
+
+若执行中断、版本冲突或清理失败，先检查 `layerfs workspace list --sandbox host --detail` 和配置根目录的 `run-<分支名>`。原生模式下该目录仅作占用标记，实际改动在 `host:<分支名>`。用 `layerfs workspace status "host:$BRANCH" --detail` 检查现场，未提交的挂载数据可能随 daemon 退出丢失，2.0.2 的 `workspace unmount` 会丢弃未提交内容，保存前勿卸载或重启。导出模式下文件就在占用目录中。先确认任务和子进程已退出，私下备份现场，检查运行辅助文件及凭据，再导出当前分支对比差异。写入后校验失败时分支可能已前进。人工保留所需修改并移走现场后才能重试，不要强制覆盖或直接删除。历史分支由设备管理员按保留策略管理。

@@ -128,7 +128,7 @@ func TestFleetChatLock(t *testing.T) {
         if package!=source:
             replacements[str(package/name)] = replacements.pop(str(source/name))
     templates=Path(__file__).parent/'multica'
-    for name in ('schedule.go','schedule_test.go','layerfs.go','layerfs_test.go','images.go','images_test.go','thinking.go','thinking_test.go','recovery.go','recovery_test.go','magpie.go','magpie_test.go'):
+    for name in ('schedule.go','schedule_test.go','layerfs.go','layerfs_mount.go','layerfs_test.go','layerfs_mount_test.go','images.go','images_test.go','thinking.go','thinking_test.go','recovery.go','recovery_test.go','magpie.go','magpie_test.go'):
         overlay('fleet_'+name,(templates/(name+'.tmpl')).read_text())
     start='prompt, skillInvocation := buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)'
     opts='execOpts := agent.ExecOptions{'
@@ -190,7 +190,7 @@ func fleetAntigravitySupplementHookCommand(task Task, env *execenv.Environment) 
                     returnErr=errors.Join(returnErr,&worktreePreservedError{err:saveErr})
                     return
                 }
-                taskResult.Comment += fmt.Sprintf("\\n\\nLayerFS 分支 %s · 检查点 %s（未发布）",layer.branch,checkpoint)
+                taskResult.Comment += fmt.Sprintf("\\n\\nLayerFS 分支 %s · 检查点 %s（未发布） · %s",layer.branch,checkpoint,layer.backend)
             }()
             prepParams.LocalWorkDir=layer.path
         } else if task.fleetReadOnly {
@@ -252,7 +252,7 @@ func fleetAntigravitySupplementHookCommand(task Task, env *execenv.Environment) 
         subprocess.run(args,cwd=server,check=True)
     run('go','test','-overlay',manifest,'-run','TestFleet|Test.*LocalDirectoryLock|TestLocalPathLocker|TestIssueTasksStillSerialise|Test.*APITransport','./internal/daemon','./internal/cli','./pkg/agent')
     # The idle reload watcher compares main.version, not the commit or file hash.
-    flags = '-s -w -X main.version=0.15.1+fleet.layerfs.1 -X main.commit='+revision[:9]+'-fleet -X main.buildCommit='+revision
+    flags = '-s -w -X main.version=0.15.1+fleet.layerfs.2 -X main.commit='+revision[:9]+'-fleet -X main.buildCommit='+revision
     import os
     env=dict(os.environ)
     if env.get('FLEET_TARGET_LINUX')=='1':env.update(GOOS='linux',GOARCH='amd64',CGO_ENABLED='0')

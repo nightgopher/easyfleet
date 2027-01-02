@@ -379,6 +379,8 @@ main>header,.railhead{height:58px}
  #steerTurn,.queuedTurn button{min-height:38px}
 }
 
+@media(max-width:360px){#view #compose .controlbar:has(#stopTurn:not([hidden])){flex-wrap:wrap}}
+
 /* Chat attachments */
 #addFile{display:grid;place-items:center;flex:none;width:32px;height:32px;color:var(--accent);border:1px solid var(--line);border-radius:50%;background:var(--wash)}
 #addFile:hover,#compose.dragFiles{outline:2px solid var(--accent)}

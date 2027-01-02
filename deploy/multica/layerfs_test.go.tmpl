@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"maps"
 	"os"
@@ -87,14 +88,38 @@ func TestFleetLayerPlan(t *testing.T) {
 // Opt in with an absolute path to the standalone 2.0.2 CLI. Only synthetic
 // files are imported and the private Store lives inside this test directory.
 func TestFleetLayerReal(t *testing.T) {
+	testFleetLayerReal(t, "export")
+}
+
+func TestFleetLayerNative(t *testing.T) {
+	if os.Getenv("FLEET_TEST_LAYERFS_MOUNT") != "1" {
+		t.Skip("requires host mounts")
+	}
+	testFleetLayerReal(t, "mount")
+}
+
+func testFleetLayerReal(t *testing.T, mode string) {
 	bin := os.Getenv("FLEET_TEST_LAYERFS_BIN")
 	if bin == "" {
 		t.Skip("requires LayerFS")
 	}
-	root, err := filepath.EvalSymlinks(t.TempDir())
+	// Never let testing.TempDir recursively walk a failed live mount.
+	temp, err := os.MkdirTemp("", "ef-layerfs-")
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if mode == "export" || !t.Failed() {
+			os.RemoveAll(temp)
+		} else {
+			t.Log("check synthetic Store", temp)
+		}
+	})
+	root, err := filepath.EvalSymlinks(temp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", t.TempDir())
 	task, a := fleetLayerFixture(t, bin, root)
 	file := filepath.Join(a.RealPath, "test")
 	if err := os.WriteFile(file, []byte("base"), 0600); err != nil {
@@ -106,6 +131,7 @@ func TestFleetLayerReal(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		m.config.Mode = mode
 		return m
 	}
 	first, second := plan("a"), plan("b")
@@ -120,6 +146,16 @@ func TestFleetLayerReal(t *testing.T) {
 		if err := m.open(ctx); err != nil {
 			t.Fatal(err)
 		}
+		if mode == "mount" {
+			t.Cleanup(func() {
+				if m.handle != "" {
+					_, _ = m.call(ctx, "workspace", "unmount", m.handle)
+				}
+			})
+			if m.handle == "" || m.path == m.lease || m.before != nil {
+				t.Fatal("expected native mount")
+			}
+		}
 	}
 	save := func(m *fleetLayerWorkspace) {
 		t.Helper()
@@ -128,6 +164,7 @@ func TestFleetLayerReal(t *testing.T) {
 			t.Fatal(err)
 		}
 		m.head = ""
+		m.handle = ""
 	}
 	read := func(dir, want string) {
 		got, err := os.ReadFile(filepath.Join(dir, "test"))
@@ -137,14 +174,37 @@ func TestFleetLayerReal(t *testing.T) {
 	}
 	open(first)
 	open(second)
+	// Exercise Multica sidecar installation and removal on the real volume.
+	t.Setenv("CODEX_HOME", t.TempDir())
+	env, err := execenv.Prepare(execenv.PrepareParams{
+		WorkspacesRoot: t.TempDir(), WorkspaceID: "ws-test", TaskID: "11111111-2222-3333-4444-555555555555",
+		AgentName: "Test", Provider: "codex", LocalWorkDir: first.path,
+		Task: execenv.TaskContextForEnv{ChatSessionID: "session", AgentID: "agent"},
+	}, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer env.Cleanup(true)
+	if err := execenv.CleanupRuntimeConfig(first.path, "codex"); err != nil {
+		t.Fatal(err)
+	}
+	if err := execenv.CleanupSidecars(env.RootDir); err != nil {
+		t.Fatal(err)
+	}
 	if err := plan("a").open(ctx); err == nil {
 		t.Fatal("reused busy workspace")
 	}
+	writes := make(chan error, 2)
 	for _, m := range []*fleetLayerWorkspace{first, second} {
 		read(m.path, "base")
-		if err := os.WriteFile(filepath.Join(m.path, "test"), []byte(m.branch), 0600); err != nil {
-			t.Fatal(err)
-		}
+	}
+	for _, m := range []*fleetLayerWorkspace{first, second} {
+		go func() {
+			writes <- os.WriteFile(filepath.Join(m.path, "test"), []byte(m.branch), 0600)
+		}()
+	}
+	if err := errors.Join(<-writes, <-writes); err != nil {
+		t.Fatal(err)
 	}
 	read(first.path, first.branch)
 	read(second.path, second.branch)

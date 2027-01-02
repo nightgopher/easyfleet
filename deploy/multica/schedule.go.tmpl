@@ -125,7 +125,7 @@ func fleetReadDir() (string, func(), error) {
 }
 func fleetBrief(task Task, a *localDirectoryAssignment) string {
 	if task.fleetLayer {
-		return "\n本轮使用 LayerFS 独立分支。项目快照已导出，只在当前目录中工作，不另行检出仓库、不操作原目录、不发布。运行结束时设备自动保存检查点。"
+		return "\n本轮使用 LayerFS 独立分支。项目快照已就绪，只在当前目录中工作，不另行检出仓库、不操作原目录、不发布。运行结束时设备自动保存检查点。"
 	}
 	if task.fleetReadOnly {
 		dir := ""

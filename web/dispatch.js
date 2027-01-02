@@ -1930,6 +1930,7 @@ const dispatch = (() => {
         const a=agents.find(a=>privatePreset(a,r)&&a.model)
         return r.id===selected?.id?[model,effort]:[a?.model||'',a?.thinking_level||'']
       },
+      sessionDevice:k=>target(bound(chat(k)))?.daemon_id,
       bindings,supportsDirectory,canAsk,canLayer,isProduct,meetingCall,readModels,ensurePreset,withLocation,gather,running,failed:k=>failedThreads.has(k),
       add:s=>{sessions.unshift(s);historyList()},
       collect:k=>{
@@ -2863,7 +2864,7 @@ const dispatch = (() => {
       infraDraft=false;toast('基础设施执行设备不可用');go('overview');return
     }
     mode=policy&&!key&&!pinned?'hybrid':''
-    delete document.body.dataset.fleetRunning;streams.clear();timeline=[];activeTasks=[];current=primary(key);readingSession=!!key;readError='';pending=null;previous=''
+    delete document.body.dataset.fleetRunning;streams.clear();leaveLayer=false;timeline=[];activeTasks=[];current=primary(key);readingSession=!!key;readError='';pending=null;previous=''
     const s=chat(current)
     if(problem || (key&&!s)){
       view.innerHTML='<div class="blank">'+tile('triangle-alert')+'<h2>'+esc(problem||'没有找到这个会话')+'</h2>'+loginLink()+'<button data-reload>重新加载</button></div>';return
@@ -3444,6 +3445,14 @@ const dispatch = (() => {
   const canAsk=r=>supportsDirectory(r)&&r.provider==='codex'&&!r.profile_id
   const canLayer=r=>canAsk(r)&&localDir(r).execution_mode!=='worktree'&&r.metadata.capabilities.includes('easyfleet-layerfs-v1')
   const modePrefix=/^\/(ask(?= |$)|isolated(?= |$)|layerfs)(?:\s+|$)/
+  // Derive continuity only from this session's own requests, never a linked
+  // conversation, assistant output or a quoted command inside the message.
+  let leaveLayer=false
+  function continueLayer(){
+    if(!current||leaveLayer)return false
+    const prior=timeline.findLast(m=>m.source===current&&m.role==='user'&&!/^\/ask /.test(m.content))
+    return /^\/layerfs(?:\s|$)/.test(prior?.content)
+  }
   const picker=(key,label,items,i)=>'<label class="choice" data-caption="'+esc(label)+'" title="'+esc(label)+'">'+icon(i)+'<select aria-label="'+esc(label)+'" id="'+key+'"'+(current&&key!=='runtime'&&key!=='directoryMode'||busy||key==='model'&&loadingCatalog()||infraDraft&&['project','machine'].includes(key)?' disabled':'')+'>'+items+'</select>'+(!current||key==='runtime'||key==='directoryMode'?icon('chevron-down'):'')+'</label>'
   const modelAction=(id,label,value,symbol)=>'<button class="choice modelAction" data-caption="'+label+'" title="切换'+label+'" type="button" id="'+id+'">'+icon(symbol)+'<span class="truncate">'+esc(value)+'</span>'+icon('chevron-down')+'</button>'
   function controls(){
@@ -3494,7 +3503,7 @@ const dispatch = (() => {
       (current?'<button type="button" id="changeTarget" title="换设备、工具或模型继续本次对话">切换 / 交接</button><button type="button" id="delegate" title="临时指定一台或多台设备">@ 仅本条</button>':'<button type="button" aria-label="刷新模型" title="刷新模型" id="reloadModels">'+icon('refresh-cw')+'</button>')
     if(!auto()&&supportsDirectory(selected)&&!isProduct(selected)){
       $('#choices').insertAdjacentHTML('beforeend',picker('directoryMode','本条执行方式',option('','自动判断')+
-        (canAsk(selected)?option('ask','只读提问'):'')+option('isolated','独立工作树')+(canLayer(selected)?option('layerfs','LayerFS · 本轮独立分支'):''),'database'))
+        (canAsk(selected)?option('ask','只读提问'):'')+option('isolated','独立工作树')+(canLayer(selected)?option('layerfs','LayerFS · 沿用独立分支'):''),'database'))
     }
     if(current&&!projectID&&temporaryDevice(chat(rootOf(current)))&&temporaryHead(selected)?.id===rootOf(current)){
       const clear=document.createElement('button')
@@ -3510,6 +3519,8 @@ const dispatch = (() => {
     $('#choices').onchange=e=>{
       const {id:key,value}=e.target
       if(key==='directoryMode'){
+        if(!value&&continueLayer()&&!confirm('退出 LayerFS 后，普通任务可能写入项目原目录。确认切回自动判断？')){state();return}
+        leaveLayer=!value
         const box=$('#prompt')
         box.value=(value?'/'+value+' ':'')+box.value.trimStart().replace(modePrefix,'')
         box.oninput();box.focus()
@@ -3622,7 +3633,7 @@ const dispatch = (() => {
         el.classList.contains('modelAction')?'切换模型与思考强度':el.id==='delegate'?'临时指定一台或多台设备':'换设备、工具或模型继续本次对话'
     }
     const directoryMode=$('#directoryMode')
-    if(directoryMode?.options)directoryMode.value=promptText().match(modePrefix)?.[1]||''
+    if(directoryMode?.options)directoryMode.value=promptText().match(modePrefix)?.[1]||(continueLayer()?'layerfs':'')
     const clear=$('#clearTemp')
     if(clear)clear.disabled=busy||stop||readingSession||!!readError||!threadReady
     const reason=blocked()
@@ -3924,7 +3935,7 @@ const dispatch = (() => {
     const running=!!pending?.task_id
     stopBtn.hidden=!running
     stopBtn.disabled=busy||!!readError
-    steer.hidden=!!pickedFiles().length||!running||!followUp()||!pending.can_supplement
+    steer.hidden=continueLayer()||!!pickedFiles().length||!running||!followUp()||!pending.can_supplement
     steer.disabled=$('#submitTask').disabled
     const rows=activeTasks.flatMap(t=>(t.queued_tasks||[]).map((q,n)=>{
       const text=messageRow({role:'user',content:q.content||''},t.source).content
@@ -3979,7 +3990,8 @@ const dispatch = (() => {
   }
   async function send(steer=false){
     if($('#voiceBar')?.hidden===false)return
-    const files=pickedFiles(),content=promptText()
+    const files=pickedFiles()
+    let content=promptText()
     if(content==='/clear')return clearTemporary()
     if(current&&content==='/handoff'){if(pending?.task_id){toast('请在本轮结束后交接');return}if(threadReady){$('#prompt').value='';handoff()}return}
     if(!content||busy||checking||blocked()||readingSession||(pending?.task_id&&!followUp()))return
@@ -3992,6 +4004,7 @@ const dispatch = (() => {
       selected=chosen
       if(projectWarning()||!live(selected)){resetRoute();controls();return}
     }
+    if(continueLayer()&&!modePrefix.test(content))content='/layerfs '+content
     const dirMode=content.match(modePrefix)
     if(dirMode){
       if(!content.slice(dirMode[0].length).trim())return toast('请在命令后输入任务')
@@ -4123,6 +4136,7 @@ const dispatch = (() => {
       }
       if(parentTask)body.submission_id=crypto.randomUUID()
       const sent=await call('/chat/sessions/'+encodeURIComponent(key)+'/messages',body)
+      if(epoch===turn)leaveLayer=false
       if(!original)record((mode?modes[mode]:'手动指定')+' · 已提交 → '+host(selected),tool(selected)+' · '+(model||'默认模型'))
       if(files.length){
         for(const item of files)if(sent.attachment_ids?.includes(item.id))rememberPreview(key,item)

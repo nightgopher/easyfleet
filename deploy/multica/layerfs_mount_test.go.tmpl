@@ -1,0 +1,80 @@
+package daemon
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestFleetLayerMountPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		mode, refusal    string
+		success, blocked bool
+	}{
+		{"auto", "Unsupported", true, false},
+		{"mount", "Unsupported", false, false},
+		{"export", "Busy", true, false},
+		{"auto", "Exists", false, true},
+		{"auto", "Busy", false, true},
+		{"auto", "Unknown", false, true},
+	} {
+		t.Run(tc.mode+tc.refusal, func(t *testing.T) {
+			root, _ := filepath.EvalSymlinks(t.TempDir())
+			bin := filepath.Join(root, "fake")
+			script := `#!/bin/sh
+case "$1 $2" in
+ "branch fork") echo '{"commit":"base"}';;
+ "workspace mount") echo '{"error":"` + tc.refusal + `"}' >&2; exit 1;;
+ "project export") echo '{"commit":"base"}';;
+ *) exit 1;;
+esac
+`
+			if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+				t.Fatal(err)
+			}
+			task, a := fleetLayerFixture(t, bin, root)
+			m, err := fleetLayerPlan(task, "codex", false, a)
+			if err != nil {
+				t.Fatal(err)
+			}
+			m.config.Mode = tc.mode
+			err = m.open(context.Background())
+			if (err == nil) != tc.success {
+				t.Fatal(err)
+			}
+			if tc.success {
+				if m.path == a.RealPath || m.handle != "" || !strings.Contains(m.backend, "导出") {
+					t.Fatal("unsafe fallback")
+				}
+				if _, err = m.finish(true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err = os.Stat(m.lease); (err == nil) != tc.blocked {
+				t.Fatal("wrong lease state", err)
+			}
+		})
+	}
+}
+
+func TestFleetLayerOverlayPages(t *testing.T) {
+	root := t.TempDir()
+	bin := filepath.Join(root, "fake")
+	script := `#!/bin/sh
+case "$2 $4" in
+ "status --detail") echo '{"state":"ready","activity":"idle","branch":"test","commit":"current"}';;
+ "changes --limit") echo '{"items":[],"next_cursor":"next"}';;
+ "changes --cursor") echo '{"items":[{"path":"/nested/.MuLtIcA/sidecar"}]}';;
+ *) exit 1;;
+esac
+`
+	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	m := fleetLayerWorkspace{config: fleetLayerConfig{Root: root, Binary: bin}, handle: "host:test", branch: "test", head: "current"}
+	if err := m.checkOverlay(context.Background()); err == nil || !strings.Contains(err.Error(), "运行文件") {
+		t.Fatal(err)
+	}
+}
