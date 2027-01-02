@@ -1,0 +1,13 @@
+[Unit]
+Description=EasyFleet private task queue
+
+[Service]
+WorkingDirectory=%h/easyfleet/workbench
+ExecStart=%h/easyfleet/workbench/easyfleet-server -dir %h/.ef-queue -config %h/.config/easyfleet/routes.json serve
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=true
+UMask=0077
+
+[Install]
+WantedBy=default.target

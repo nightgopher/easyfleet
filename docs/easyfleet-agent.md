@@ -1,6 +1,6 @@
 # 本机 EasyFleet Agent
 
-`easyfleet-agent` 在 macOS 或 Linux 上直接启动 Codex App Server、Pi 或 Antigravity（反重力）。每批选择一种工具，一次接收 1 到 4 个会话，每个会话独占一个 LayerFS 分支。进度写入标准输出，批次结束后进程退出。它不监听端口，也不向 Multica 创建任务。使用 `-queue` 可持续领取[独立调度服务](native-scheduler.md)的任务。私网工作台仍走[现有调度通道](execution-architecture.md)。
+`easyfleet-agent` 在 macOS 或 Linux 上直接启动 Codex App Server、Pi 或 Antigravity（反重力）。每批选择一种工具，一次接收 1 到 4 个会话，每个会话独占一个 LayerFS 分支。进度写入标准输出，批次结束后进程退出。它不监听端口，也不向 Multica 创建任务。使用 `-queue` 可持续领取[独立调度服务](native-scheduler.md)的任务。私网工作台默认走[现有调度通道](execution-architecture.md)，也可[按项目接入原生队列](native-scheduler.md#原看板切换与回退)。
 
 ## 先用合成项目试跑
 

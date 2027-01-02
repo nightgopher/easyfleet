@@ -57,6 +57,21 @@ func (s *store) dispatch(device, action string, body io.Reader) (any, error) {
 		return nil, denied
 	}
 	switch action {
+	case "open-chat":
+		var c queue.Chat
+		if decode(body, &c) != nil {
+			return nil, invalid
+		}
+		return s.openChat(c)
+	case "chats", "turns":
+		var q queue.ChatQuery
+		if decode(body, &q) != nil || !nameRE.MatchString(q.Owner) || (q.Session != "" && !nameRE.MatchString(q.Session)) {
+			return nil, invalid
+		}
+		if action == "chats" {
+			return s.chats(q)
+		}
+		return s.turns(q)
 	case "routes":
 		return s.routes, nil
 	case "submit":
@@ -65,7 +80,7 @@ func (s *store) dispatch(device, action string, body io.Reader) (any, error) {
 			return nil, invalid
 		}
 		return s.submit(req)
-	case "tasks", "events", "cancel", "resolve":
+	case "tasks", "events", "cancel", "cancel-queued", "resolve":
 		var q queue.Query
 		if decode(body, &q) != nil || (q.ID != "" || action != "tasks") && !nameRE.MatchString(q.ID) || q.After < 0 {
 			return nil, invalid
@@ -76,7 +91,7 @@ func (s *store) dispatch(device, action string, body io.Reader) (any, error) {
 		case "events":
 			return s.events(q)
 		default:
-			return s.stop(q.ID, action == "resolve")
+			return s.stopIf(q.ID, action == "resolve", action == "cancel-queued")
 		}
 	}
 	return nil, denied

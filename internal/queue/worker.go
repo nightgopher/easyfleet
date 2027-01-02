@@ -58,7 +58,7 @@ func (c *Client) RunWorker(ctx context.Context, r agent.Runner, slots int, once 
 			for ctx.Err() == nil {
 				var entropy [24]byte
 				rand.Read(entropy[:])
-				q := Claim{r.Project, r.Provider, hex.EncodeToString(entropy[:])}
+				q := Claim{Project: r.Project, Provider: r.Provider, Lease: hex.EncodeToString(entropy[:]), Model: r.Model}
 				var t Task
 				if err := c.retry(ctx, "claim", q, &t); err != nil {
 					if ctx.Err() == nil {

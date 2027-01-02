@@ -29,7 +29,7 @@ func (r routes) valid() bool {
 	}
 	seen := map[string]bool{}
 	for id, d := range r {
-		if !nameRE.MatchString(id) || len(id) > 32 || d.Slots < 1 || d.Slots > 4 || len(d.Projects) == 0 {
+		if !nameRE.MatchString(id) || len(id) > 36 || d.Slots < 1 || d.Slots > 4 || len(d.Projects) == 0 {
 			return false
 		}
 		for p, tools := range d.Projects {
@@ -66,6 +66,12 @@ const schema = `
 PRAGMA journal_mode=WAL;
 PRAGMA synchronous=FULL;
 PRAGMA busy_timeout=5000;
+CREATE TABLE IF NOT EXISTS chat (
+ id TEXT PRIMARY KEY, owner TEXT NOT NULL, workspace TEXT NOT NULL,
+ agent TEXT NOT NULL, project TEXT NOT NULL, device TEXT NOT NULL,
+ provider TEXT NOT NULL, model TEXT NOT NULL, title TEXT NOT NULL, created INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS chat_owner ON chat(owner);
 CREATE TABLE IF NOT EXISTS task (
  n INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, project TEXT NOT NULL,
  provider TEXT NOT NULL, session TEXT NOT NULL, prompt TEXT NOT NULL,
@@ -73,6 +79,7 @@ CREATE TABLE IF NOT EXISTS task (
  updated INTEGER NOT NULL, branch TEXT DEFAULT '', checkpoint TEXT DEFAULT '',
  lease TEXT UNIQUE, last INTEGER DEFAULT 0, cancel INTEGER DEFAULT 0
 );
+CREATE INDEX IF NOT EXISTS chat_turns ON task(session,n);
 CREATE INDEX IF NOT EXISTS dispatch ON task(device,status,n);
 CREATE INDEX IF NOT EXISTS history ON task(project,provider,session,n);
 CREATE TABLE IF NOT EXISTS event (
@@ -136,6 +143,13 @@ func (s *store) submit(j queue.Submission) (out queue.Task, err error) {
 		return out, denied
 	}
 	err = s.update(func(tx *sql.Tx) error {
+		if strings.HasPrefix(j.Session, "efc-") || strings.HasPrefix(j.ID, "eft-") {
+			var c queue.Chat
+			if !strings.HasPrefix(j.ID, "eft-") || tx.QueryRow("SELECT project,device,provider,model FROM chat WHERE id=?", j.Session).Scan(&c.Project, &c.Device, &c.Provider, &c.Model) != nil ||
+				c.Project != j.Project || c.Provider != j.Provider || !s.bound(c) {
+				return denied
+			}
+		}
 		t, e := scan(tx.QueryRow("SELECT "+fields+" FROM task WHERE id=?", j.ID))
 		if e == nil {
 			if t.Submission != j {
@@ -197,6 +211,9 @@ func (s *store) claim(device string, q queue.Claim) (out queue.Task, err error) 
 	if device == "" || s.routes.owner(q.Project, q.Provider) != device {
 		return out, denied
 	}
+	if model, ok := s.routes[device].Models[q.Provider]; ok && model != q.Model {
+		return out, denied
+	}
 	if !leaseRE.MatchString(q.Lease) {
 		return out, invalid
 	}
@@ -219,9 +236,11 @@ func (s *store) claim(device string, q queue.Claim) (out queue.Task, err error) 
 		if used >= s.routes[device].Slots {
 			return nil
 		}
+		model, configured := s.routes[device].Models[q.Provider]
 		next, e := scan(tx.QueryRow("SELECT "+fields+` FROM task t WHERE device=? AND project=? AND provider=? AND status='queued'
+        AND (substr(t.session,1,4)!='efc-' OR (? AND EXISTS (SELECT 1 FROM chat c WHERE c.id=t.session AND c.model=? AND c.device=t.device AND c.project=t.project AND c.provider=t.provider)))
         AND NOT EXISTS (SELECT 1 FROM task a WHERE a.project=t.project AND a.provider=t.provider AND a.session=t.session
-        AND a.n<t.n AND a.status IN ('queued','running','cancelling','uncertain')) ORDER BY n LIMIT 1`, device, q.Project, q.Provider))
+        AND a.n<t.n AND a.status IN ('queued','running','cancelling','uncertain')) ORDER BY n LIMIT 1`, device, q.Project, q.Provider, configured, model))
 		if e == sql.ErrNoRows {
 			return nil
 		}
@@ -305,7 +324,10 @@ func (s *store) report(device string, r queue.Report) (out queue.Receipt, err er
 	return
 }
 
-func (s *store) stop(id string, resolve bool) (out queue.Task, err error) {
+func (s *store) stop(id string, resolve bool) (queue.Task, error) {
+	return s.stopIf(id, resolve, false)
+}
+func (s *store) stopIf(id string, resolve, queuedOnly bool) (out queue.Task, err error) {
 	err = s.update(func(tx *sql.Tx) error {
 		t, e := scan(tx.QueryRow("SELECT "+fields+" FROM task WHERE id=?", id))
 		if e == sql.ErrNoRows {
@@ -315,6 +337,9 @@ func (s *store) stop(id string, resolve bool) (out queue.Task, err error) {
 			return e
 		}
 		out = t
+		if queuedOnly && t.Status != "queued" {
+			return conflict
+		}
 		if resolve {
 			if t.Status != "uncertain" {
 				return conflict

@@ -85,7 +85,7 @@ const dispatch = (() => {
       })
     }
     if(!response.ok){
-      const err=new Error(({401:'请登录 Multica，再刷新工作台',403:'当前账号没有操作权限',409:'任务状态已变化，请刷新',413:'附件超过网关大小限制',415:'附件格式不支持',502:'调度服务暂时不可用，请稍后重试'})[response.status]||'调度请求失败（'+response.status+'）')
+      const err=new Error(({401:'请登录 Multica，再刷新工作台',403:'当前账号没有操作权限',409:'任务状态已变化，请刷新',413:'附件超过网关大小限制',415:'附件格式不支持',422:'原生会话仅支持固定模型和默认思考强度的文本任务，请移除附件或特殊指令',503:'原生队列暂时不可用，请核对会话后再试',502:'调度服务暂时不可用，请稍后重试'})[response.status]||'调度请求失败（'+response.status+'）')
       err.status=response.status
       throw err
     }
@@ -2512,7 +2512,7 @@ const dispatch = (() => {
   const pref=s=>library[rootOf(s.id)]||{}
   const caption=s=>pref(s).title||s.title||'新对话'
   const running=k=>inFlight?.some(t=>rootOf(t.chat_session_id)===rootOf(k))
-  const stage=s=>({queued:'排队中',waiting_local_directory:'等待目录',dispatched:'已派发'}[s]||'执行中')
+  const stage=s=>({queued:'排队中',uncertain:'设备失联，待核对',cancelling:'正在取消',waiting_local_directory:'等待目录',dispatched:'已派发'}[s]||'执行中')
   function organize(s){
     const dialog=document.createElement('dialog')
     dialog.className='libraryDialog'
@@ -3590,6 +3590,8 @@ const dispatch = (() => {
   }
   let readingSession=false,readError=''
   function blocked(){
+    if(chat(current)?.read_only)return '该会话已转为只读，请在此项目新建对话'
+    if(chat(current)?.native&&pickedFiles().length)return '原生会话暂不支持附件'
     if(pickedFiles().length){
       if(isProduct(selected)&&pickedFiles().some(x=>!imageName(x.file.name)))return '产品讨论仅支持图片附件'
       const m=catalog.find(m=>m.id===model)
@@ -3680,7 +3682,7 @@ const dispatch = (() => {
       citePath.disabled=busy||readingSession
     }
     showFiles();queueControls()
-    $('#feedback').textContent=readError|| (busy?'正在提交…':stop?activeTasks.length>1?activeTasks.length+' 台设备执行中 · 可停止本轮':({queued:'排队中',waiting_local_directory:'等待目录空闲',dispatched:'已派发'}[pending.status]||'执行中')+' · '+(pending.source?labelFor(pending.source):selected?host(selected):'远端'):readingSession?'正在同步会话…':reason||(auto()?'':[contextLabel(),discovery||projectIssue,isProduct(selected)?(projectID?'产品讨论 · 发送时附上已选项目资料，可在 Agent 配置中查看':'产品讨论 · 临时工作区不加载项目资料'):isEA(selected)?'EasyAgent 采用非交互模式，需审批的操作不会自动放行':!current?'按所选工具权限执行':''].filter(Boolean).join(' · ')))
+    $('#feedback').textContent=readError|| (busy?'正在提交…':stop?activeTasks.length>1?activeTasks.length+' 台设备执行中 · 可停止本轮':({queued:'排队中',uncertain:'设备失联，待核对',cancelling:'正在取消',waiting_local_directory:'等待目录空闲',dispatched:'已派发'}[pending.status]||'执行中')+' · '+(pending.source?labelFor(pending.source):selected?host(selected):'远端'):readingSession?'正在同步会话…':reason||(auto()?'':[contextLabel(),discovery||projectIssue,isProduct(selected)?(projectID?'产品讨论 · 发送时附上已选项目资料，可在 Agent 配置中查看':'产品讨论 · 临时工作区不加载项目资料'):isEA(selected)?'EasyAgent 采用非交互模式，需审批的操作不会自动放行':!current?'按所选工具权限执行':''].filter(Boolean).join(' · ')))
     if(!reason&&!current&&!projectID&&!infraDraft&&!busy){
       const r=auto()?runtimes.find(x=>x.id===plan?.id):selected
       const prior=r&&temporaryHead(r)
@@ -3858,7 +3860,7 @@ const dispatch = (() => {
       }
       function paint(){
         const tail=pane.scrollHeight-pane.clientHeight-pane.scrollTop<75
-        const stage=({queued:'排队中',waiting_local_directory:'等待目录空闲',dispatched:'已派发'}[t.status]||'执行中')
+        const stage=({queued:'排队中',uncertain:'设备失联，待核对',cancelling:'正在取消',waiting_local_directory:'等待目录空闲',dispatched:'已派发'}[t.status]||'执行中')
         const time=Math.max(0,Math.floor((Date.now()-stream.start)/1000))
         const count=stream.tools.length
         const open=box.querySelector('details')?.open
@@ -3965,7 +3967,7 @@ const dispatch = (() => {
       const button=(op,label)=>'<button type="button" data-queue-op="'+op+'">'+label+'</button>'
       return '<div class="queuedTurn" data-queued="'+esc(q.task_id)+'"><span title="'+esc(text)+'">'+
         esc((t.source!==current?labelFor(t.source)+' · ':'')+(text||'计划任务'))+'</span>'+
-        (actions?((n?button('first','优先'):'')+(text&&!q.content.includes(knowledgeMark)&&!/^〔附件 /.test(text)?button('edit','编辑'):'')+button('remove','移除')):'')+'</div>'
+        (actions?((n&&!t.native?button('first','优先'):'')+(text&&!q.content.includes(knowledgeMark)&&!/^〔附件 /.test(text)?button('edit','编辑'):'')+button('remove','移除')):'')+'</div>'
     }))
     list.hidden=!rows.length
     const html=rows.length?'<small>排队中 · '+rows.length+' 条</small>'+rows.join(''):''
@@ -4090,6 +4092,11 @@ const dispatch = (() => {
         if(!head.can_supplement||head.task_id!==parentTask)throw Error('本轮已变化，补充未发送')
       }
       if(original)fields=effortFields(key,...config)
+      if(chat(key)?.native){
+        if(files.length)throw Error('原生会话暂不支持附件')
+        if(fields?.fleet_effort)throw Error('原生会话暂不支持调整思考强度')
+        if(dirMode&&dirMode[1]!=='layerfs')throw Error('原生会话使用独立的 LayerFS 工作区')
+      }
       const body={content:payload,steer,...fields}
       if(files.length){
         const chunkBytes=512*1024
@@ -4157,7 +4164,7 @@ const dispatch = (() => {
         const marker='〔附件 '+files.length+' 个〕\n'
         body.content=dirMode?'/'+dirMode[1]+' '+marker+payload.slice(dirMode[0].length):marker+payload
       }
-      if(parentTask)body.submission_id=crypto.randomUUID()
+      if(parentTask||chat(key)?.native)body.submission_id=crypto.randomUUID()
       const sent=await call('/chat/sessions/'+encodeURIComponent(key)+'/messages',body)
       if(epoch===turn)leaveLayer=false
       if(!original)record((mode?modes[mode]:'手动指定')+' · 已提交 → '+host(selected),tool(selected)+' · '+(model||'默认模型'))

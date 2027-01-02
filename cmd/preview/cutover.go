@@ -38,16 +38,11 @@ func stopLegacyDispatch(w http.ResponseWriter, r *http.Request, mc http.Handler,
 	default:
 		return false
 	}
-	if project == "" {
-		return false
-	}
-	for _, id := range strings.Split(disabled, ",") {
-		if strings.TrimSpace(id) == project {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusConflict)
-			json.NewEncoder(w).Encode(map[string]string{"error": "此项目已转到 EasyFleet 独立调度。请在独立工作台提交新任务，旧记录仍可查看。"})
-			return true
-		}
+	if nativeProject(project) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusConflict)
+		json.NewEncoder(w).Encode(map[string]string{"error": "此项目已切换调度。旧记录仍可查看，请从项目页新建对话。"})
+		return true
 	}
 	return false
 }

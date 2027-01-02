@@ -11,7 +11,7 @@ import (
 	"sync"
 )
 
-// Store linkage only. Multica owns message history and checks workspace access.
+// Store linkage only. The authenticated catalog checks project access for both schedulers.
 type thread struct {
 	Root    string   `json:"root"`
 	Members []string `json:"members"`

@@ -37,11 +37,13 @@ type Entry struct {
 }
 
 type Device struct {
+	Models   map[string]string   `json:"models,omitempty"`
 	Slots    int                 `json:"slots"`
 	Projects map[string][]string `json:"projects"`
 }
 
 type Claim struct {
+	Model    string `json:"model,omitempty"`
 	Project  string `json:"project"`
 	Provider string `json:"provider"`
 	Lease    string `json:"lease"`
@@ -96,4 +98,31 @@ func (c *Client) Call(ctx context.Context, path string, body, result any) error 
 		return fmt.Errorf("queue unavailable (%d)", resp.StatusCode)
 	}
 	return json.NewDecoder(resp.Body).Decode(result)
+}
+
+// Chat is created on the private control socket. A browser never supplies
+// the execution binding, nor can a worker enumerate another owner's chats.
+type Chat struct {
+	ID        string `json:"id"`
+	Owner     string `json:"creator_id"`
+	Workspace string `json:"workspace_id"`
+	Agent     string `json:"agent_id"`
+	Project   string `json:"project_id"`
+	Device    string `json:"device"`
+	Provider  string `json:"provider"`
+	Model     string `json:"model"`
+	Title     string `json:"title"`
+	Created   int64  `json:"created"`
+	Updated   int64  `json:"updated"`
+}
+
+type ChatQuery struct {
+	Owner   string `json:"owner"`
+	Session string `json:"session,omitempty"`
+	Pending bool   `json:"pending,omitempty"`
+}
+
+type Turn struct {
+	Task
+	Reply string `json:"reply,omitempty"`
 }

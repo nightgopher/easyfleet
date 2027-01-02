@@ -1,16 +1,18 @@
 # EasyFleet 执行架构
 
-私网工作台目前通过 Multica 调度任务。启用 LayerFS 后，Codex、Pi 和 Antigravity 的多个会话可以在同一设备上共享项目基线，各自在独立分支中工作。设备端仍由定制的 Multica daemon 启动对应工具。[本机 EasyFleet Agent](easyfleet-agent.md) 也可从命令行直接启动三种工具，独立运行一批任务。
+私网工作台默认通过 Multica 调度任务。启用 LayerFS 后，Codex、Pi 和 Antigravity 的多个会话可以在同一设备上共享项目基线，各自在独立分支中工作。设备端仍由定制的 Multica daemon 启动对应工具。[本机 EasyFleet Agent](easyfleet-agent.md) 也可从命令行直接启动三种工具，独立运行一批任务。
 
 要发起任务，请看[项目工作台](project-workbench.md#从消息分叉)。要配置执行设备，请看[LayerFS 使用与运维](layerfs.md#启用)。
 
 ## 独立任务工作台
 
-[独立调度服务](native-scheduler.md)自带本机控制台，持久保存提交、执行状态和按序事件。每个项目固定分配给一个设备，通过私有套接字领取。与原工作台分开运行。
+[独立调度服务](native-scheduler.md)自带本机控制台，持久保存提交、执行状态和按序事件。每个项目固定分配给一个设备，通过私有套接字领取。原看板可按项目[接入同机原生队列](native-scheduler.md#原看板切换与回退)，继续通过 Multica 验证身份与项目权限。
 
 ```mermaid
 flowchart LR
     UI[本机任务工作台或命令行] --> S[EasyFleet Server]
+    W[原看板网关] -->|已切换项目新对话| S
+    W -->|身份、项目、历史和未切换项目| M[Multica]
     S <--> DB[(SQLite 队列和事件)]
     A[EasyFleet Agent] -->|领取、心跳、进度和结果| S
     S -->|任务或取消请求| A

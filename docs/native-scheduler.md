@@ -72,12 +72,67 @@ printf '{"id":"demo-001","project":"%s","provider":"pi","session":"review-a","pr
 - 先核对设备进程和[现场恢复步骤](layerfs.md#单分支审查与恢复)。仅在确认执行器已退出且文件已保存后，运行 `./easyfleet-server -dir "$STATE" resolve demo-001`，把待核对任务标记为 `abandoned` 并释放名额。该命令不清理文件或重跑任务。
 - 队列数据保存在私有目录内的 SQLite 数据库，包含任务正文和回复。停服后备份整个目录中的数据库及 WAL 文件，另行保留 LayerFS Store 和工具会话。恢复后不可在两台设备同时启动同一队列副本。
 
-## 按项目切换和回退
+## 原看板切换与回退
 
-1. 先以合成项目核验两个并发任务、一次续跑和取消。确认分支互不影响，原目录及 LayerFS main 未变。真实项目需单独授权工具、目录和模型。
-2. 对首批项目暂停旧入口提交，确认旧队列、运行任务和自动化的状态。将项目 ID 以逗号分隔写入旧 EasyFleet 工作台网关环境变量 `FLEET_NATIVE_PROJECTS`，重启更新后的网关。该开关默认关闭。验证指定项目新建会话和追加消息返回 409，历史记录、取消和其他项目仍可用。
-3. 为同一项目启动独立服务和执行器，在新工作台提交新任务。旧工作台不会代为转发或自动回落。开关只控制 EasyFleet 网关，不能阻止 Multica 原生客户端、Issue、自动化或其他直接入口。切换前需另行处理这些来源。没有自动迁移旧会话，也不会跨机复制项目。
-4. 回退时先停止独立入口的新提交，核对所有已领取、排队和待核对任务，停用对应执行器并保留数据。再从旧网关移除该项目 ID，重启网关。不要在另一条通道重发结果不明的任务。
+在个人私网工作台使用。原网址和布局不变。Multica 继续提供登录、项目权限、设备与模型预设、历史聊天。新会话的创建、消息、排队、进度和取消走 EasyFleet。新会话 ID 以 `efc-` 开头，任务 ID 以 `eft-` 开头。选中项目的旧会话切为只读，原生任务不会自动转发到 Multica。未选中的项目保留原路径。
+
+### 首批范围
+
+- 只选择当前账号拥有且未归档的私有项目。工作台、队列、执行器和获准的项目快照须在同一台机器。服务通过私有 Unix 套接字通信。机器上没有该项目时不要复制或改派。多设备项目若仍需其他机器执行，暂缓切换整个项目。
+- 支持内置 Pi、Codex、Antigravity 的文本任务。使用私有预设、固定模型和默认思考强度。新任务使用 LayerFS。每个项目只选一台设备，设备和工具由服务端从预设确认。附件、临时调整思考强度、只读提问、插队和中途补充尚不支持。首次使用反重力需在目标机验证真实账号。
+- 原生调度仅覆盖看板聊天入口。Multica 客户端、Issue、自动化、管家、专家等其他入口要分别处理，避免同一工作被重复提交。切换不迁移历史上下文。保持 Multica 运行。
+
+### Mini 上的用户服务
+
+先按[发布步骤](deployment.md#发布)备份工作台二进制、静态资源、网桥、用户单元及工作台配置，保留其他服务。升级工作台、`web/dispatch.js`、`easyfleet-server` 和 `easyfleet-agent` 至同一版本，二进制放在 `~/easyfleet/workbench/`。先不改工作台开关。
+
+1. 核对项目资源、授权目录、分支和设备 ID。先用合成项目完成并行、续聊和取消。确认 Linux 上可运行 LayerFS，Pi 和反重力还需可用的 `/usr/bin/bwrap`。为每款工具准备专用目录和已批准的模型配置，禁止复制个人凭据。
+2. 将两个 `deploy/easyfleet-native*.service` 安装到 `~/.config/systemd/user/`。在 `~/.config/easyfleet/routes.json` 设置设备、项目、工具、模型。示例中的设备键替换为原看板执行端的真实 daemon ID，项目键替换为获准项目 ID。模型名必须与看板私有预设和 Agent 的 `-model` 完全相同。键缺失会拒绝创建原生会话。示例中的值仅作示意。
+
+```json
+{
+  "device-id": {
+    "slots": 2,
+    "projects": {"project-id": ["pi"]},
+    "models": {"pi": "provider/model"}
+  }
+}
+```
+
+3. 每个项目和工具组合使用一个独立的实例文件。例如 `~/.config/easyfleet/workers/demo-pi.env`，权限 0600。使用真实绝对路径，确保 PATH 能找到所选工具和依赖。
+
+```ini
+DEVICE=device-id
+PROJECT=project-id
+PROVIDER=pi
+PROVIDER_HOME=/home/example/ef-pi
+MODEL=provider/model
+SLOTS=2
+FLEET_LAYERFS_CONFIG=/home/example/ef-device.json
+PATH=/home/example/.local/bin:/usr/local/bin:/usr/bin:/bin
+```
+
+4. 启动私有服务。检查日志确认执行器没有重复重启、模型不匹配或目录错误。用合成项目通过本机控制台提交任务，确认真实结果及检查点。设备注册在线并不能证明 Agent 正在领取任务。
+
+```sh
+systemctl --user daemon-reload
+systemctl --user enable --now easyfleet-native.service easyfleet-native-agent@demo-pi.service
+systemctl --user is-active easyfleet-native.service easyfleet-native-agent@demo-pi.service
+```
+
+5. 核对旧队列、运行任务、自动化和所有直接入口，暂停新提交。仅对完成验收的项目，在 `~/easyfleet/workbench.env` 配置以下三项。所有者为登录用户 ID，套接字为同一用户的绝对路径。项目 ID 以逗号分隔。只设置项目列表会进入停收模式，旧入口拒绝写入。
+
+```ini
+FLEET_NATIVE_OWNER=user-id
+FLEET_NATIVE_SOCKET=/home/example/.ef-queue/control.sock
+FLEET_NATIVE_PROJECTS=project-id
+```
+
+6. 在空闲窗口执行 `systemctl --user restart easyfleet-workbench`，刷新原网址。检查旧历史、未切换项目和监控，再从已切换项目新建对话。验证消息仅入原生队列一次，设备和模型正确，刷新后可续聊和取消。不要将控制套接字、工具目录或模型凭据暴露到网站。
+
+### 回退
+
+暂停发送，核对已领取、排队和待核对任务。让运行中的任务完成，逐项确认取消和检查点。清空 `FLEET_NATIVE_PROJECTS`，保留所有者、套接字及队列服务并重启工作台。新任务恢复原路径，既有原生会话只读。若网关本身异常，恢复成套工作台备份和原配置。保留队列数据库、LayerFS Store 及工具会话，不要重发结果不明的任务。
 
 ## 回归验收
 
@@ -89,8 +144,11 @@ export FLEET_TEST_LAYERFS_BIN="$(command -v layerfs)"
 export FLEET_TEST_CODEX_BIN="$(command -v codex)"
 export FLEET_TEST_PI_BIN="$(command -v pi)"
 export FLEET_TEST_SERVER_BIN="$PWD/easyfleet-server"
+export FLEET_TEST_GATEWAY_BIN="$PWD/workbench"
 export FLEET_TEST_AGENT_BIN="$PWD/easyfleet-agent"
+go build -o "$FLEET_TEST_GATEWAY_BIN" ./cmd/preview
 python3 tests/native_agent_test.py -v
+node tests/native-workbench.browser.cjs
 node tests/native-queue.browser.cjs
 FLEET_TEST_LOCAL=1 node tests/native-queue.browser.cjs
 ```

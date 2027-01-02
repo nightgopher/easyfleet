@@ -239,6 +239,8 @@ func (b *broker) worker(w http.ResponseWriter, r *http.Request) {
 	}
 }
 func production(mc http.Handler) http.Handler {
+	native := newNativeBridge(mc)
+	catalog := native.catalog()
 	files := webFiles()
 	pool := newPool()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -330,6 +332,9 @@ func production(mc http.Handler) http.Handler {
 					ownerMetrics(w, r, mc, sub)
 					return
 				}
+				if native.serve(w, r, sub, post) {
+					return
+				}
 				if attachmentRequest(w, r, mc, post) {
 					return
 				}
@@ -349,11 +354,11 @@ func production(mc http.Handler) http.Handler {
 					return
 				}
 				if sub == "/desk" && (post || r.Method == "GET") {
-					desk(w, r, mc)
+					desk(w, r, catalog)
 					return
 				}
 				if sub == "/threads" && (post || r.Method == "GET") {
-					threads(w, r, mc)
+					threads(w, r, catalog)
 					return
 				}
 				if sub == "/routing" && (post || r.Method == "GET") {

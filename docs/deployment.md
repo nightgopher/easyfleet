@@ -2,7 +2,7 @@
 
 2026-12-14 · Mini 上的正式工作台
 
-[独立任务调度](native-scheduler.md)可在本机运行。切换项目时可在旧网关设置 `FLEET_NATIVE_PROJECTS` 停收指定项目新会话和消息。
+[独立任务调度](native-scheduler.md)可在本机运行。[原看板切换与回退](native-scheduler.md#原看板切换与回退)说明同机部署、项目白名单及用户服务。仅设置 `FLEET_NATIVE_PROJECTS` 会暂停这些项目的旧入口写入。
 
 ## 服务边界
 
