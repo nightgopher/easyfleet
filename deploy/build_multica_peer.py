@@ -135,7 +135,7 @@ func TestFleetChatLock(t *testing.T) {
     selection='selection := resolveTaskModelSelection(ctx, provider,'
     fresh='freshPrompt, freshSkills := buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)'
     annotate='errMsg = annotateCodexRetiredCompaction(errMsg, provider)'
-    patch('types.go',[('type Task struct {','type Task struct {\n fleetReadOnly bool\n fleetLayer bool')])
+    patch('types.go',[('type Task struct {','type Task struct {\n fleetReadOnly bool\n fleetLayer bool\n fleetLayerBound bool')])
     park='if waitErr := d.client.MarkTaskWaitingLocalDirectory(ctx, task.ID, reason); waitErr != nil {'
     # Both the regular and the snapshot lock may be contended.
     if (source/'daemon.go').read_text().count(park)!=2: raise SystemExit('Unexpected wait paths')
@@ -159,7 +159,7 @@ func fleetAntigravitySupplementHookCommand(task Task, env *execenv.Environment) 
 }'''),
         ('supplementHookCommand, supplementSupported = antigravitySupplementHookCommand(env)',
          'supplementHookCommand, supplementSupported = fleetAntigravitySupplementHookCommand(task, env)'),
-        ('d.beginActiveTaskSummary(task, provider)', '''task = fleetPlan(task,provider,d.cfg.DaemonID)
+        ('d.beginActiveTaskSummary(task, provider)', '''task = fleetPlan(task,provider,d.cfg.DaemonID,rt.ProfileID=="")
         d.beginActiveTaskSummary(task, provider)'''),
         ('taskLog.Info("local_directory: waiting on path mutex", "holder", holder)',
          'reason=d.fleetWaitReason(task,holder,reason)\n taskLog.Info("local_directory: waiting on path mutex", "holder", holder)'),
@@ -179,6 +179,7 @@ func fleetAntigravitySupplementHookCommand(task Task, env *execenv.Environment) 
         if cleanupErr != nil && env.LocalWorktree != nil {'''),
         ('if localAssignment != nil && !localAssignment.UsesWorktree() && localDirectoryLockExempt(task) {',
          'if !task.fleetLayer && localAssignment != nil && !localAssignment.UsesWorktree() && localDirectoryLockExempt(task) {'),
+        ('if localAssignment.UsesWorktree() {', 'if fleetUseWorktree(task, localAssignment) {'),
         ('prepParams.LocalWorkDir = localAssignment.AbsPath','''if layer!=nil {
             if openErr:=layer.open(prepareCtx);openErr!=nil{return TaskResult{},openErr}
             defer func(){
@@ -190,7 +191,7 @@ func fleetAntigravitySupplementHookCommand(task Task, env *execenv.Environment) 
                     returnErr=errors.Join(returnErr,&worktreePreservedError{err:saveErr})
                     return
                 }
-                taskResult.Comment += fmt.Sprintf("\\n\\nLayerFS 分支 %s · 检查点 %s（未发布） · %s",layer.branch,checkpoint,layer.backend)
+                taskResult.Comment += fmt.Sprintf("\\n\\nLayerFS 分支 %s · 检查点 %s（未发布） · %s · 本轮变更 %d 项",layer.branch,checkpoint,layer.backend,layer.changedPaths)
             }()
             prepParams.LocalWorkDir=layer.path
         } else if task.fleetReadOnly {
@@ -252,7 +253,7 @@ func fleetAntigravitySupplementHookCommand(task Task, env *execenv.Environment) 
         subprocess.run(args,cwd=server,check=True)
     run('go','test','-overlay',manifest,'-run','TestFleet|Test.*LocalDirectoryLock|TestLocalPathLocker|TestIssueTasksStillSerialise|Test.*APITransport','./internal/daemon','./internal/cli','./pkg/agent')
     # The idle reload watcher compares main.version, not the commit or file hash.
-    flags = '-s -w -X main.version=0.15.1+fleet.layerfs.2 -X main.commit='+revision[:9]+'-fleet -X main.buildCommit='+revision
+    flags = '-s -w -X main.version=0.15.1+fleet.layerfs.3 -X main.commit='+revision[:9]+'-fleet -X main.buildCommit='+revision
     import os
     env=dict(os.environ)
     if env.get('FLEET_TARGET_LINUX')=='1':env.update(GOOS='linux',GOARCH='amd64',CGO_ENABLED='0')

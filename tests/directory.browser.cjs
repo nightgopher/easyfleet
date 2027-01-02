@@ -11,7 +11,7 @@ const path=require('node:path')
  const id='01234567-4567-7980-9090-0123456789ab'
  let reason='fleet-wait-v1 '+id+' EASY-15',status='waiting_local_directory'
  const r={id:'r',daemon_id:'Mac',workspace_id:'w',owner_id:'u',status:'online',name:'Codex (Mac)',provider:'codex',
-   metadata:{capabilities:['easyfleet-directory-v1']}}
+   metadata:{capabilities:['easyfleet-directory-v1','easyfleet-layerfs-v1','easyfleet-layerfs-scoped-v1','ef-lfs-148de9c5a7a44d19e56cd9ae']}}
  const values={'/api/status':{Devices:[]},'/api/jobs':[], '/dispatch/me':{id:'u'},'/dispatch/workspaces':[{slug:'easyfleet',id:'w'}],'/dispatch/runtimes':[r],
    '/dispatch/agents':[{id:'ag',model:'example',workspace_id:'w',runtime_id:'r',permission_mode:'private',owner_id:'u'}],
    '/dispatch/chat/sessions':[{id:'a',agent_id:'ag',workspace_id:'w',creator_id:'u',title:'检查项目的执行状态',status:'active',project_id:'pr'}],
@@ -66,6 +66,19 @@ const path=require('node:path')
  await p.waitForTimeout(400)
  assert.equal(sent[0]?.content,'/ask 〔附件 1 个〕\n分析目录结构')
  assert.deepEqual(sent[0].attachment_ids,['fixture'])
+ // Switching this same project to a scoped device must supersede an old
+ // worktree binding, including queued messages and legacy isolation commands.
+ r.metadata.capabilities.push('ef-lfs-'+require('node:crypto').createHash('sha256').update('pr').digest('hex').slice(0,24))
+ values['/dispatch/projects/pr/resources'].resources[0].resource_ref.execution_mode='worktree'
+ await p.setViewportSize({width:1370,height:820})
+ await p.reload()
+ await p.waitForFunction(()=>document.querySelector('#directoryMode')?.value==='layerfs')
+ assert.equal(await p.locator('#directoryMode option[value=isolated]').count(),0)
+ assert.match(await p.locator('#runContext .execPath').textContent(),/LayerFS/)
+ await p.fill('#prompt','/isolated 继续开发')
+ await p.click('#submitTask')
+ await p.waitForFunction(()=>document.querySelector('#prompt').value==='')
+ assert.equal(sent[1]?.content,'/layerfs 继续开发')
  assert.deepEqual(errors,[])
  console.log('PASS directory: progress, privacy, legacy, release, mode, mobile, queue')
  }finally{await browser.close()}

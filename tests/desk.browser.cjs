@@ -10,7 +10,7 @@ const path=require('node:path')
   const errors=[],sent=[]
   p.on('pageerror',e=>{errors.push(e.message);console.error(e.message)})
   const me={workspace_id:'w',owner_id:'u'}
-  const rt={...me,id:'rt',daemon_id:'mac',name:'Codex (Mac)',provider:'codex',status:'online',metadata:{capabilities:['easyfleet-directory-v1','easyfleet-layerfs-v1']}}
+  const rt={...me,id:'rt',daemon_id:'mac',name:'Codex (Mac)',provider:'codex',status:'online',metadata:{capabilities:['easyfleet-directory-v1','easyfleet-layerfs-v1','easyfleet-layerfs-scoped-v1','ef-lfs-148de9c5a7a44d19e56cd9ae']}}
   const agent={...me,id:'ag',name:'Codex',permission_mode:'private',runtime_id:'rt',model:'test'}
   const project={workspace_id:'w',id:'p',title:'EasyFleet',creator_id:'u',visibility:'private'}
   const sessions=[{...me,creator_id:'u',id:'s',title:'会话管理',agent_id:'ag',project_id:'p',status:'active'}]
@@ -55,7 +55,7 @@ const path=require('node:path')
    }
    if(x.endsWith('/messages')){
     const key=x.split('/').at(-2)
-    if(a){sent.push(a);messages[key]=[{...a,role:'user'},{role:'assistant',content:'分支结论\n\nLayerFS 分支 ef-'+(key==='s1'?'a':'b').repeat(32)+' · 检查点 '+ 'f'.repeat(66)+'（未发布） · 原生挂载'}];result={task_id:'t'}}
+    if(a){sent.push(a);messages[key]=[{...a,role:'user'},{role:'assistant',content:'分支结论\n\nLayerFS 分支 ef-'+(key==='s1'?'a':'b').repeat(32)+' · 检查点 '+ 'f'.repeat(66)+'（未发布） · 原生挂载'+(key==='s1'?' · 本轮变更 3 项':'')}];result={task_id:'t'}}
     else result=messages[key]||[]
    }
    return route.fulfill({json:result||{}})
@@ -132,12 +132,14 @@ const path=require('node:path')
   await p.getByText(/已归档并核对/).waitFor()
   await click('.quietDialog [aria-label=关闭]')
   if(process.env.DESK_SCREEN)await p.screenshot({path:process.env.DESK_SCREEN})
+  assert.equal(await p.locator('#directoryMode option[value=isolated]').count(),0)
   await p.selectOption('#directoryMode','layerfs')
   assert.match(await p.inputValue('#prompt'),/^\/layerfs /)
   await p.selectOption('#directoryMode','')
   await click('[data-fork="1"]')
   assert.doesNotMatch(await p.inputValue('[name=background]'),/后续私有内容/)
-  await p.selectOption('.deskForm [name=mode]','layerfs')
+  assert.equal(await p.inputValue('.deskForm [name=mode]'),'layerfs')
+  assert.equal(await p.locator('.deskForm [name=mode] option[value=isolated]').count(),0)
   await p.fill('[name=task]','补前端')
   await click('[data-more]')
   await p.fill('[name=extra]','写测试')
@@ -165,6 +167,9 @@ const path=require('node:path')
   await click('[data-desk="open:s"]')
   await click('[data-desk=summary]')
   for(const input of await p.locator('.deskForm input[type=checkbox]').all())await input.check()
+  await p.getByText('刷新任务进度').click()
+  await p.locator('.branchStatus').getByText(/本轮变更 3 项/).waitFor()
+  assert.equal(await p.locator('.branchStatus small').filter({hasText:'未发布'}).count(),2)
   await p.getByText('生成 LayerFS 试合并命令').click()
   const command=p.locator('[aria-label=本机试合并命令]')
   await command.waitFor()
@@ -174,10 +179,21 @@ const path=require('node:path')
   await p.waitForFunction(()=>document.querySelector('#prompt').value.includes('分支结论'))
   await click('[data-panel=issues]')
   await click('[data-desk="delegate:42"]')
+  assert.equal(await p.inputValue('[name=mode]'),'layerfs')
+  assert.equal(await p.locator('[data-more]').count(),0)
+  await p.selectOption('[name=mode]','ask')
+  assert.match(await p.inputValue('[name=task]'),/^只读分析/)
+  await p.selectOption('[name=mode]','layerfs')
   await click('.deskForm .primary')
   await p.waitForURL('**/#agent/s3')
   assert.equal(links.s3.issue,42)
-  assert.match(sent[3].content,/^\/isolated /)
+  assert.match(sent[3].content,/^\/layerfs /)
+  assert.doesNotMatch(sent[3].content,/提交关联的 PR/)
+  await click('[data-desk=checkpoint]')
+  await p.getByText('生成 LayerFS 试合并命令').click()
+  await command.waitFor()
+  assert.match(await command.inputValue(),/^python3 deploy\/layerfs_review.py p ef-b{32}@f{66}$/)
+  await click('.quietDialog [aria-label=关闭]')
   await click('[data-panel=changes]')
   await click('[data-desk="relate:12"]')
   await click('.deskForm .primary')

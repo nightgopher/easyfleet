@@ -563,6 +563,8 @@ dialog.quietDialog{width:min(570px,94vw);max-height:88dvh;margin:auto;padding:22
 .deskForm :is(textarea,select,input:not([type=checkbox])),.deskItems input{width:100%;border:1px solid var(--line);background:transparent;color:inherit;padding:9px;border-radius:9px;box-sizing:border-box;font:inherit}
 .deskForm textarea,.deskPreview{white-space:pre-wrap;overflow-wrap:anywhere;max-height:50vh;overflow:auto;line-height:1.6}
 .deskForm label:has(input[type=checkbox]){display:flex;align-items:center;padding:6px;cursor:pointer}
+.deskForm .branchStatus{flex:1;min-width:0;overflow-wrap:anywhere}
+.deskForm .branchStatus small{display:block;color:var(--sub);line-height:1.6;margin-top:3px}
 .deskForm input[type=checkbox]{width:17px;height:17px;accent-color:var(--accent)}
 .deskChoices{max-height:170px;overflow:auto}
 #recent .threadRow:has(.deskFold){display:grid;grid-template-columns:auto minmax(0,1fr) auto}

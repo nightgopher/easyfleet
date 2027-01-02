@@ -61,9 +61,22 @@ func fleetLayerConfigFromEnv() (fleetLayerConfig, error) {
 	return c, nil
 }
 
+const fleetLayerTagLimit = 64
+
 func fleetLayerCapabilities(base []string) []string {
-	if _, err := fleetLayerConfigFromEnv(); err == nil {
-		return append(base, "easyfleet-layerfs-v1")
+	c, err := fleetLayerConfigFromEnv()
+	if err != nil {
+		return base
+	}
+	base = append(base, "easyfleet-layerfs-v1")
+	// Keep transport headers bounded. Older clients and very large configs
+	// can still request /layerfs explicitly. Never advertise paths or Store IDs.
+	if len(c.Projects) <= fleetLayerTagLimit {
+		base = append(base, "easyfleet-layerfs-scoped-v1")
+		for _, id := range slices.Sorted(maps.Keys(c.Projects)) {
+			sum := sha256.Sum256([]byte(id))
+			base = append(base, fmt.Sprintf("ef-lfs-%x", sum[:12]))
+		}
 	}
 	return base
 }
@@ -80,12 +93,14 @@ type fleetLayerWorkspace struct {
 	project, branch, path, head string
 	lease, handle, backend      string
 	before                      map[string]fleetLayerEntry
+	changedPaths                int
 }
 
 func fleetLayerPlan(task Task, provider string, custom bool, a *localDirectoryAssignment) (*fleetLayerWorkspace, error) {
-	if task.WorkspaceSlug != "easyfleet" || task.ChatSessionID == "" || task.IssueID != "" || task.ProjectID == "" || task.WorkspaceID == "" || task.AgentID == "" ||
-		provider != "codex" || custom || a == nil || a.ValidateExecutionMode() != nil || a.UsesWorktree() || len(strings.Fields(fleetRequest(task))) < 2 {
-		return nil, errors.New("LayerFS 需要已绑定原目录的项目、内置 Codex 和明确的对话任务")
+	text := fleetRequest(task)
+	if text == "" || task.WorkspaceSlug != "easyfleet" || task.ChatSessionID == "" || task.IssueID != "" || task.ProjectID == "" || task.WorkspaceID == "" || task.AgentID == "" ||
+		provider != "codex" || custom || a == nil || a.ValidateExecutionMode() != nil || !task.fleetLayer || (fleetLayerRequest(text) && len(strings.Fields(text)) < 2) {
+		return nil, errors.New("LayerFS 需要已绑定本机目录的项目、内置 Codex 和明确的对话任务")
 	}
 	c, err := fleetLayerConfigFromEnv()
 	if err != nil {
@@ -310,6 +325,11 @@ func (m *fleetLayerWorkspace) finish(clean bool) (string, error) {
 	defer cancel()
 	id := m.head
 	if len(ops) > 0 {
+		names := make(map[string]struct{}, len(ops))
+		for _, op := range ops {
+			names[op["path"].(string)] = struct{}{}
+		}
+		m.changedPaths = len(names)
 		data, err := json.Marshal(ops)
 		if err != nil {
 			return "", preserved("无法编码变更")

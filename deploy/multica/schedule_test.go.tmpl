@@ -20,7 +20,7 @@ func TestFleetScheduling(t *testing.T) {
 	ref, _ := json.Marshal(localDirectoryRef{LocalPath: dir, DaemonID: "mac"})
 	task := Task{WorkspaceSlug: "easyfleet", IssueID: "issue", ThreadName: "完成 Example v0.66.0 正式发布并核验下载资产", ProjectResources: []ProjectResourceData{{ResourceType: localDirectoryResourceType, ResourceRef: ref}}}
 	resolve := func() *localDirectoryAssignment {
-		a, e := localDirectoryAssignmentForTask(fleetPlan(task, "codex", "mac"), "mac")
+		a, e := localDirectoryAssignmentForTask(fleetPlan(task, "codex", "mac", true), "mac")
 		if e != nil || a == nil {
 			t.Fatal(a, e)
 		}
@@ -46,7 +46,7 @@ func TestFleetScheduling(t *testing.T) {
 		}
 	}
 	task.ChatMessage = "/ask 项目结构是什么？"
-	task = fleetPlan(task, "codex", "mac")
+	task = fleetPlan(task, "codex", "mac", true)
 	if !localDirectoryLockExempt(task) || !strings.Contains(fleetBrief(task, resolve()), dir) {
 		t.Fatal("read path")
 	}
@@ -74,7 +74,7 @@ func TestFleetScheduling(t *testing.T) {
 	if _, e := os.Stat(filepath.Join(tmp, ".")); !os.IsNotExist(e) {
 		t.Fatal(e)
 	}
-	task = fleetPlan(task, "claude", "mac")
+	task = fleetPlan(task, "claude", "mac", true)
 	if localDirectoryLockExempt(task) {
 		t.Fatal("unsupported providers must lock")
 	}

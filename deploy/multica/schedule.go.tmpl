@@ -54,29 +54,39 @@ func fleetInGit(path string) bool {
 // Decide once before lock acquisition. A later filesystem or message change
 // (e.g. a vanished .git) must never turn a lock-free job into an in-place writer.
 // Copy the resource and keep all extra metadata; project bindings are unchanged.
-func fleetPlan(task Task, provider, daemonID string) Task {
+func fleetPlan(task Task, provider, daemonID string, builtin bool) Task {
 	text := fleetRequest(task)
+	task.fleetReadOnly = provider == "codex" && fleetReadRequest(task)
 	task.fleetLayer = task.ChatSessionID != "" && fleetLayerRequest(text)
+	task.fleetLayerBound = false
+	if text == "" {
+		return task
+	}
+	explicit := strings.HasPrefix(text, "/isolated ")
+	isolate := explicit || (fleetJob.MatchString(text) && !fleetJobQuestion.MatchString(text))
+	a, err := localDirectoryAssignmentForTask(task, daemonID)
+	// The local binding identifies the authorised source. For a configured
+	// Codex chat, resolve isolation before any Git discovery or snapshot lock.
+	if !task.fleetLayer && builtin && provider == "codex" && task.ChatSessionID != "" && task.IssueID == "" &&
+		task.ProjectID != "" && (isolate || a.UsesWorktree()) {
+		// A mapped project with a missing binary must still enter the
+		// LayerFS plan and fail validation, never fall through to Git.
+		c, _ := fleetLayerConfigFromEnv()
+		if len(c.Projects) <= fleetLayerTagLimit {
+			_, task.fleetLayerBound = c.Projects[task.ProjectID]
+			task.fleetLayer = task.fleetLayerBound && !task.fleetReadOnly
+		}
+	}
+	if task.fleetReadOnly {
+		return task
+	}
 	if task.fleetLayer {
-		task.fleetReadOnly = false
 		task.PriorSessionID = ""
 		task.PriorWorkDir = ""
 		task.Repos = nil
 		return task
 	}
-	if text == "" {
-		return task
-	}
-	task.fleetReadOnly = provider == "codex" && fleetReadRequest(task)
-	if task.fleetReadOnly {
-		return task
-	}
-	explicit := strings.HasPrefix(text, "/isolated ")
-	if !explicit && (!fleetJob.MatchString(text) || fleetJobQuestion.MatchString(text)) {
-		return task
-	}
-	a, err := localDirectoryAssignmentForTask(task, daemonID)
-	if err != nil || a == nil || a.ValidateExecutionMode() != nil || a.UsesWorktree() || (!explicit && !fleetInGit(a.RealPath)) {
+	if !isolate || err != nil || a == nil || a.ValidateExecutionMode() != nil || a.UsesWorktree() || (!explicit && !fleetInGit(a.RealPath)) {
 		return task
 	}
 	for i, r := range task.ProjectResources {
@@ -98,6 +108,12 @@ func fleetPlan(task Task, provider, daemonID string) Task {
 		break
 	}
 	return task
+}
+
+// Prepare uses the resolved task plan even for an older worktree binding.
+// Never change the persisted binding or pass the source as a writable cwd.
+func fleetUseWorktree(task Task, a *localDirectoryAssignment) bool {
+	return !task.fleetLayer && !task.fleetLayerBound && a.UsesWorktree()
 }
 
 func (d *Daemon) fleetWaitReason(task Task, holder, fallback string) string {

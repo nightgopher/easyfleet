@@ -28,7 +28,7 @@ func fleetLayerFixture(t *testing.T, bin, root string) (Task, *localDirectoryAss
 	t.Setenv("FLEET_LAYERFS_CONFIG", name)
 	ref, _ := json.Marshal(localDirectoryRef{LocalPath: dir, DaemonID: "mac"})
 	task := Task{WorkspaceSlug: "easyfleet", WorkspaceID: "w", ProjectID: "p", AgentID: "agent", ChatSessionID: "session", ChatMessage: "/layerfs test", PriorSessionID: "old", PriorWorkDir: dir, ProjectResources: []ProjectResourceData{{ResourceType: localDirectoryResourceType, ResourceRef: ref}}}
-	task = fleetPlan(task, "codex", "mac")
+	task = fleetPlan(task, "codex", "mac", true)
 	a, err := localDirectoryAssignmentForTask(task, "mac")
 	if err != nil || a == nil {
 		t.Fatal(err)
@@ -43,7 +43,7 @@ func TestFleetLayerPlan(t *testing.T) {
 	}
 	root, _ := filepath.EvalSymlinks(t.TempDir())
 	task, a := fleetLayerFixture(t, "/usr/bin/false", root)
-	if !localDirectoryLockExempt(task) || task.PriorSessionID != "" || task.PriorWorkDir != "" || len(fleetLayerCapabilities(nil)) != 1 {
+	if !localDirectoryLockExempt(task) || task.PriorSessionID != "" || task.PriorWorkDir != "" || len(fleetLayerCapabilities(nil)) != 3 {
 		t.Fatal("bad routing")
 	}
 	m, err := fleetLayerPlan(task, "codex", false, a)
@@ -79,9 +79,56 @@ func TestFleetLayerPlan(t *testing.T) {
 	}
 	for _, msg := range []string{"ordinary", "/layerfs-demo foo", "test\n\n---\n/layerfs foo"} {
 		task.ChatMessage = msg
-		if localDirectoryLockExempt(fleetPlan(task, "codex", "mac")) {
+		if localDirectoryLockExempt(fleetPlan(task, "codex", "mac", true)) {
 			t.Fatal(msg)
 		}
+	}
+}
+
+func TestFleetLayerReplacesGitIsolation(t *testing.T) {
+	root, _ := filepath.EvalSymlinks(t.TempDir())
+	task, a := fleetLayerFixture(t, "/usr/bin/false", root)
+	if got := strings.Join(fleetLayerCapabilities(nil), ","); got != "easyfleet-layerfs-v1,easyfleet-layerfs-scoped-v1,ef-lfs-148de9c5a7a44d19e56cd9ae" {
+		t.Fatal(got)
+	}
+	for _, mode := range []string{"in_place", "worktree"} {
+		ref, _ := json.Marshal(localDirectoryRef{LocalPath: a.RealPath, DaemonID: "mac", ExecutionMode: mode})
+		task.ProjectResources[0].ResourceRef = ref
+		for _, message := range []string{"/layerfs 修改", "/isolated 修复", "验收新版本", "发布 v1", "继续"} {
+			task.ChatMessage = message
+			task.PriorWorkDir, task.PriorSessionID = "old", "old"
+			got := fleetPlan(task, "codex", "mac", true)
+			want := mode == "worktree" || message != "继续"
+			binding, err := localDirectoryAssignmentForTask(got, "mac")
+			if err != nil || binding == nil || binding.Ref.ExecutionMode != mode || got.fleetLayer != want || fleetUseWorktree(got, binding) {
+				t.Fatalf("wrong plan %s %s", mode, message)
+			}
+			if want {
+				if !localDirectoryLockExempt(got) || got.PriorWorkDir != "" || got.PriorSessionID != "" {
+					t.Fatal("reused source state")
+				}
+				if _, err := fleetLayerPlan(got, "codex", false, binding); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		task.ChatMessage = "/ask 查看"
+		read := fleetPlan(task, "codex", "mac", true)
+		readBinding, err := localDirectoryAssignmentForTask(read, "mac")
+		if err != nil || read.fleetLayer || !read.fleetReadOnly || fleetUseWorktree(read, readBinding) {
+			t.Fatal("read request selected a writable workspace")
+		}
+		task.ChatMessage = "/isolated 修复"
+		if fleetPlan(task, "codex", "mac", false).fleetLayer {
+			t.Fatal("custom runtime implicitly selected LayerFS")
+		}
+		task.ProjectID = "another"
+		legacy := fleetPlan(task, "codex", "mac", true)
+		binding, err := localDirectoryAssignmentForTask(legacy, "mac")
+		if err != nil || legacy.fleetLayer || !fleetUseWorktree(legacy, binding) {
+			t.Fatal("unconfigured project changed")
+		}
+		task.ProjectID = "p"
 	}
 }
 
@@ -185,6 +232,9 @@ func testFleetLayerReal(t *testing.T, mode string) {
 		t.Fatal(err)
 	}
 	defer env.Cleanup(true)
+	if env.LocalWorktree != nil || env.WorkDir != first.path || env.WorkDir == a.RealPath {
+		t.Fatal("agent must use only the LayerFS workspace")
+	}
 	if err := execenv.CleanupRuntimeConfig(first.path, "codex"); err != nil {
 		t.Fatal(err)
 	}
@@ -210,6 +260,9 @@ func testFleetLayerReal(t *testing.T, mode string) {
 	read(second.path, second.branch)
 	save(first)
 	save(second)
+	if first.changedPaths != 1 || second.changedPaths != 1 {
+		t.Fatal("expected one changed path per branch", first.changedPaths, second.changedPaths)
+	}
 	again := plan("a")
 	open(again)
 	read(again.path, first.branch)

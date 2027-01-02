@@ -318,15 +318,23 @@ const dispatch = (() => {
       projectIssue=''
     }catch{if(seq===projectSeq)projectIssue='项目列表加载失败，请刷新'}
   }
+  // Match the device's public project tag without advertising local paths.
+  // The daemon always revalidates the actual project and canonical directory.
+  let layerTag=''
+  async function projectLayerTag(id){
+    if(!globalThis.crypto?.subtle)return ''
+    const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(id))
+    return 'ef-lfs-'+Array.from(new Uint8Array(digest,0,12),n=>n.toString(16).padStart(2,'0')).join('')
+  }
   async function loadResources(){
     const seq=++resourceSeq
-    resources=[];resourceError=''
+    resources=[];resourceError='';layerTag=''
     if(!projectID)return
     resourceError='正在核对项目资源…'
     try{
-      const data=await call('/projects/'+encodeURIComponent(projectID)+'/resources')
+      const [data,tag]=await Promise.all([call('/projects/'+encodeURIComponent(projectID)+'/resources'),projectLayerTag(projectID)])
       if(seq!==resourceSeq)return
-      resources=data.resources||[]
+      resources=data.resources||[];layerTag=tag
       resourceError=''
     }catch{if(seq===resourceSeq)resourceError='项目资源读取失败，请刷新'}
     if(seq===resourceSeq&&page==='agent'){controls();prepareSelection()}
@@ -345,6 +353,10 @@ const dispatch = (() => {
   function contextLabel(r=selected){
     if(!projectID)return ''
     const dir=localDir(r)
+    const mode=promptText().match(modePrefix)?.[1]
+    if(dir&&mode==='ask')return '只读提问 · '+dir.local_path
+    if(dir&&(mode==='layerfs'||(!mode&&continueLayer())||(layerPreferred(r)&&(mode==='isolated'||dir.execution_mode==='worktree'))))
+      return 'LayerFS · 会话独立分支 · 结束后保存检查点'
     if(dir)return (dir.execution_mode==='worktree'?'独立工作树':'原目录执行')+' · '+dir.local_path
     const repo=resources.find(r=>r.resource_type==='github_repo')
     return repo?'关联仓库 · '+repo.resource_ref.url:'仅关联项目，未绑定目录'
@@ -1931,7 +1943,7 @@ const dispatch = (() => {
         return r.id===selected?.id?[model,effort]:[a?.model||'',a?.thinking_level||'']
       },
       sessionDevice:k=>target(bound(chat(k)))?.daemon_id,
-      bindings,supportsDirectory,canAsk,canLayer,isProduct,meetingCall,readModels,ensurePreset,withLocation,gather,running,failed:k=>failedThreads.has(k),
+      bindings,supportsDirectory,canAsk,canLayer,layerPreferred,isProduct,meetingCall,readModels,ensurePreset,withLocation,gather,running,failed:k=>failedThreads.has(k),
       add:s=>{sessions.unshift(s);historyList()},
       collect:k=>{
         if(!chat(k)||pref(chat(k)).pinned||running(k)||drafts.get(k))return
@@ -3443,7 +3455,9 @@ const dispatch = (() => {
   const loadingCatalog=()=>!catalog.length&&discovery==='正在读取模型…'
   const supportsDirectory=r=>projectID&&localDir(r)&&r?.metadata?.capabilities?.includes('easyfleet-directory-v1')
   const canAsk=r=>supportsDirectory(r)&&r.provider==='codex'&&!r.profile_id
-  const canLayer=r=>canAsk(r)&&localDir(r).execution_mode!=='worktree'&&r.metadata.capabilities.includes('easyfleet-layerfs-v1')
+  const layerPreferred=r=>canAsk(r)&&!!layerTag&&r.metadata.capabilities.includes('easyfleet-layerfs-scoped-v1')&&r.metadata.capabilities.includes(layerTag)
+  const canLayer=r=>canAsk(r)&&r.metadata.capabilities.includes('easyfleet-layerfs-v1')&&
+    (r.metadata.capabilities.includes('easyfleet-layerfs-scoped-v1')?layerPreferred(r):localDir(r).execution_mode!=='worktree')
   const modePrefix=/^\/(ask(?= |$)|isolated(?= |$)|layerfs)(?:\s+|$)/
   // Derive continuity only from this session's own requests, never a linked
   // conversation, assistant output or a quoted command inside the message.
@@ -3502,8 +3516,8 @@ const dispatch = (() => {
       picker('project','关联项目',option('','临时工作区',!projectID)+projects.map(p=>option(p.id,p.title,p.id===projectID)).join('')+(projectID&&!projectByID(projectID)?option(projectID,archivedProject(projectID)?archivedProject(projectID).title+' · 已归档':'项目不可用',true,true):'')+(!current?option('new','＋ 新建项目',false):''),'database')+
       (current?'<button type="button" id="changeTarget" title="换设备、工具或模型继续本次对话">切换 / 交接</button><button type="button" id="delegate" title="临时指定一台或多台设备">@ 仅本条</button>':'<button type="button" aria-label="刷新模型" title="刷新模型" id="reloadModels">'+icon('refresh-cw')+'</button>')
     if(!auto()&&supportsDirectory(selected)&&!isProduct(selected)){
-      $('#choices').insertAdjacentHTML('beforeend',picker('directoryMode','本条执行方式',option('','自动判断')+
-        (canAsk(selected)?option('ask','只读提问'):'')+option('isolated','独立工作树')+(canLayer(selected)?option('layerfs','LayerFS · 沿用独立分支'):''),'database'))
+      $('#choices').insertAdjacentHTML('beforeend',picker('directoryMode','本条执行方式',(layerPreferred(selected)&&localDir(selected).execution_mode==='worktree'?'':option('','自动判断'))+
+        (canAsk(selected)?option('ask','只读提问'):'')+(layerPreferred(selected)?'':option('isolated','Git 独立工作树'))+(canLayer(selected)?option('layerfs','LayerFS · 独立分支'):''),'database'))
     }
     if(current&&!projectID&&temporaryDevice(chat(rootOf(current)))&&temporaryHead(selected)?.id===rootOf(current)){
       const clear=document.createElement('button')
@@ -3633,7 +3647,11 @@ const dispatch = (() => {
         el.classList.contains('modelAction')?'切换模型与思考强度':el.id==='delegate'?'临时指定一台或多台设备':'换设备、工具或模型继续本次对话'
     }
     const directoryMode=$('#directoryMode')
-    if(directoryMode?.options)directoryMode.value=promptText().match(modePrefix)?.[1]||(continueLayer()?'layerfs':'')
+    if(directoryMode?.options){
+      const mode=promptText().match(modePrefix)?.[1]
+      const forced=layerPreferred(selected)&&localDir(selected).execution_mode==='worktree'
+      directoryMode.value=mode==='isolated'&&layerPreferred(selected)?'layerfs':mode||((forced||continueLayer())?'layerfs':'')
+    }
     const clear=$('#clearTemp')
     if(clear)clear.disabled=busy||stop||readingSession||!!readError||!threadReady
     const reason=blocked()
@@ -4004,13 +4022,14 @@ const dispatch = (() => {
       selected=chosen
       if(projectWarning()||!live(selected)){resetRoute();controls();return}
     }
-    if(continueLayer()&&!modePrefix.test(content))content='/layerfs '+content
+    if(layerPreferred(selected)&&/^\/isolated(?: |$)/.test(content))content=content.replace(/^\/isolated/,'/layerfs')
+    if((continueLayer()||layerPreferred(selected)&&localDir(selected).execution_mode==='worktree')&&!modePrefix.test(content))content='/layerfs '+content
     const dirMode=content.match(modePrefix)
     if(dirMode){
       if(!content.slice(dirMode[0].length).trim())return toast('请在命令后输入任务')
       if(steer)return toast('执行方式只能用于新一轮，请选择排队')
       if(!supportsDirectory(selected)||isProduct(selected))return toast('请先选择支持此模式的项目执行设备')
-      if(dirMode[1]==='layerfs'&&!canLayer(selected))return toast('请选择已启用 LayerFS 的内置 Codex 和原目录项目')
+      if(dirMode[1]==='layerfs'&&!canLayer(selected))return toast('请使用已为该项目启用 LayerFS 的内置 Codex')
       if(dirMode[1]==='ask'&&!canAsk(selected))return toast('只读提问需要支持只读沙箱的 Codex')
     }
     const kbKey=knowledgeKey(),kbSelection=knowledgeDrafts.get(kbKey),kbProject=projectID

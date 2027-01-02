@@ -103,6 +103,7 @@ func (m *fleetLayerWorkspace) checkOverlay(ctx context.Context) error {
 			}
 		}
 		if page.Next == "" {
+			m.changedPaths = count
 			return nil
 		}
 		args = []string{"workspace", "changes", m.handle, "--cursor", page.Next}
