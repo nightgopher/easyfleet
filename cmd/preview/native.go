@@ -61,6 +61,38 @@ func nativeProject(id string) bool {
 	return false
 }
 
+// Staged Orca routing applies only to new text chats. A native chat stays
+// pinned to its original binding even after a route is withdrawn.
+type orcaRoute struct {
+	Project, Agent, Device, Provider, Model, Path string
+}
+
+func orcaBinding(project, agent string) (orcaRoute, bool) {
+	file := os.Getenv("FLEET_ORCA_ROUTES")
+	if file == "" {
+		return orcaRoute{}, false
+	}
+	data, err := os.ReadFile(file)
+	var routes []orcaRoute
+	if err != nil || json.Unmarshal(data, &routes) != nil {
+		return orcaRoute{}, false
+	}
+	for _, v := range routes {
+		if project != "" && agent != "" && v.Project == project && v.Agent == agent && v.Device != "" && v.Provider != "" && filepath.IsAbs(v.Path) {
+			return v, true
+		}
+	}
+	return orcaRoute{}, false
+}
+func orcaChat(c queue.Chat) bool { return strings.HasPrefix(c.ID, "efc-orca-") }
+func writableChat(c queue.Chat) bool {
+	if !orcaChat(c) {
+		return nativeProject(c.Project)
+	}
+	v, ok := orcaBinding(c.Project, c.Agent)
+	return ok && v.Device == c.Device && v.Model == c.Model && v.Provider == c.Provider
+}
+
 func nativeID(prefix string) string {
 	var data [16]byte
 	rand.Read(data[:])
@@ -69,7 +101,7 @@ func nativeID(prefix string) string {
 
 func nativeTime(at int64) string { return time.Unix(at, 0).UTC().Format(time.RFC3339) }
 func sessionView(c queue.Chat) map[string]any {
-	return map[string]any{"id": c.ID, "creator_id": c.Owner, "workspace_id": c.Workspace, "project_id": c.Project, "agent_id": c.Agent, "title": c.Title, "status": "active", "created_at": nativeTime(c.Created), "updated_at": nativeTime(c.Updated), "native": true, "read_only": !nativeProject(c.Project)}
+	return map[string]any{"id": c.ID, "creator_id": c.Owner, "workspace_id": c.Workspace, "project_id": c.Project, "agent_id": c.Agent, "title": c.Title, "status": "active", "created_at": nativeTime(c.Created), "updated_at": nativeTime(c.Updated), "native": true, "read_only": !writableChat(c), "orca": orcaChat(c)}
 }
 
 func (b nativeBridge) call(w http.ResponseWriter, r *http.Request, action string, in, out any) bool {
@@ -168,9 +200,20 @@ func (b nativeBridge) target(r *http.Request, c queue.Chat) (executionTarget, in
 		if code := lookup(b.mc, r, "projects/"+url.PathEscape(c.Project)+"/resources", "", &data); code != 200 {
 			return empty, code
 		}
+		expected := ""
+		if orcaChat(c) {
+			v, ok := orcaBinding(c.Project, c.Agent)
+			if !ok || v.Device != t.Daemon || v.Provider != t.Provider || v.Model != preset.Model {
+				return empty, 409
+			}
+			expected = v.Path
+		}
 		matches := 0
 		for _, resource := range data.Resources {
 			if resource.Kind == "local_directory" && resource.Ref.Daemon == t.Daemon && (resource.Project == "" || resource.Project == c.Project) && resource.Ref.Path != "" {
+				if expected != "" && resource.Ref.Path != expected {
+					return empty, 409
+				}
 				matches++
 			}
 		}
@@ -188,16 +231,14 @@ func (b nativeBridge) serve(w http.ResponseWriter, r *http.Request, sub string, 
 	create := post && sub == "/chat/sessions"
 	session := strings.HasPrefix(sub, "/chat/sessions/efc-")
 	task := strings.HasPrefix(sub, "/tasks/eft-")
-	if !session && !task && !(b.client != nil && (list || create)) {
+	if !session && !task && !(b.client != nil && list || create) {
 		return false
 	}
-	if b.client == nil {
-		w.WriteHeader(503)
-		return true
-	}
+
 	var draft struct {
 		chatRef
-		Title string
+		Title    string
+		OrcaText bool `json:"fleet_orca_text"`
 	}
 	if create {
 		raw, e := io.ReadAll(http.MaxBytesReader(w, r.Body, 128<<10))
@@ -205,10 +246,22 @@ func (b nativeBridge) serve(w http.ResponseWriter, r *http.Request, sub string, 
 			w.WriteHeader(400)
 			return true
 		}
-		if !nativeProject(draft.Project) {
+		_, eligible := orcaBinding(draft.Project, draft.Agent)
+		draft.OrcaText = draft.OrcaText && eligible
+		if !draft.OrcaText && (b.client == nil || !nativeProject(draft.Project)) {
+			var original map[string]json.RawMessage
+			if json.Unmarshal(raw, &original) == nil && original["fleet_orca_text"] != nil {
+				delete(original, "fleet_orca_text")
+				raw, _ = json.Marshal(original)
+				r.ContentLength = int64(len(raw))
+			}
 			r.Body = io.NopCloser(bytes.NewReader(raw))
 			return false
 		}
+	}
+	if b.client == nil {
+		w.WriteHeader(503)
+		return true
 	}
 	if r.Method != "GET" && (!post || !validProjectCSRF(r)) {
 		w.WriteHeader(403)
@@ -224,6 +277,9 @@ func (b nativeBridge) serve(w http.ResponseWriter, r *http.Request, sub string, 
 	}
 	if create {
 		c := queue.Chat{ID: nativeID("efc-"), Owner: b.owner, Workspace: projects[draft.Project], Project: draft.Project, Agent: draft.Agent, Title: draft.Title}
+		if draft.OrcaText {
+			c.ID = nativeID("efc-orca-")
+		}
 		if c.Workspace == "" || c.Agent == "" {
 			w.WriteHeader(403)
 			return true
@@ -303,7 +359,7 @@ func (b nativeBridge) serve(w http.ResponseWriter, r *http.Request, sub string, 
 }
 
 func (b nativeBridge) send(w http.ResponseWriter, r *http.Request, c queue.Chat) {
-	if !nativeProject(c.Project) {
+	if !writableChat(c) {
 		w.WriteHeader(409)
 		return
 	}
@@ -323,7 +379,7 @@ func (b nativeBridge) send(w http.ResponseWriter, r *http.Request, c queue.Chat)
 	if i := strings.IndexAny(text, " \t\r\n"); i >= 0 {
 		mode = text[:i]
 	}
-	if mode == "/ask" || mode == "/isolated" {
+	if mode == "/ask" || mode == "/isolated" || orcaChat(c) && mode == "/layerfs" {
 		w.WriteHeader(422)
 		return
 	}

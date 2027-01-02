@@ -37,6 +37,11 @@ func readJobs(input io.Reader) ([]agent.Job, error) {
 
 func run() error {
 	var r agent.Runner
+	var oc agent.OrcaConfig
+	flag.StringVar(&oc.CLI, "orca", "", "Orca CLI path (use Orca worktrees and terminals)")
+	flag.StringVar(&oc.Repo, "orca-repo", "", "approved local repository path")
+	flag.StringVar(&oc.Base, "orca-base", "main", "local base ref for new worktrees")
+	child := flag.String("orca-turn", "", "internal one-shot terminal socket")
 	socket := flag.String("queue", "", "dedicated EasyFleet device socket")
 	slots := flag.Int("slots", 1, "queue worker concurrency (1-4)")
 	once := flag.Bool("once", false, "claim at most one task, then exit")
@@ -58,6 +63,19 @@ stdout: one JSON event per line`)
 		flag.PrintDefaults()
 	}
 	flag.Parse()
+	if *child != "" {
+		return agent.OrcaTurn(*child)
+	}
+	if oc.CLI != "" {
+		oc.State = r.Home
+		r.Home = os.Getenv("HOME")
+		if *socket == "" {
+			return errors.New("Orca requires a device queue")
+		}
+		r.Orca = &oc
+	} else if oc.Repo != "" {
+		return errors.New("missing Orca CLI")
+	}
 	if legacy != "" {
 		if r.Provider != "codex" || r.Home != "" {
 			return errors.New("use -home with a dedicated directory for the selected provider")

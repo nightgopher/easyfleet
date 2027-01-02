@@ -38,6 +38,7 @@ type Event struct {
 }
 
 type Runner struct {
+	Orca                                           *OrcaConfig
 	Project, Home, Provider, Codex, Pi, Agy, Model string
 	Timeout                                        time.Duration
 }
@@ -49,6 +50,9 @@ func (r Runner) Run(ctx context.Context, jobs []Job, output io.Writer) error {
 
 // Check validates a worker binding before accepting tasks, without opening a branch.
 func (r Runner) Check() error {
+	if r.Orca != nil {
+		return r.checkOrca()
+	}
 	_, err := r.plan([]Job{{Session: "check", Prompt: "check"}})
 	return err
 }
@@ -108,6 +112,9 @@ func (r *Runner) plan(jobs []Job) ([]*layerfs.Workspace, error) {
 // RunEvents validates the complete batch before forking anything. Only the device
 // owner chooses the executable, model, project, timeout and private agent home.
 func (r Runner) RunEvents(ctx context.Context, jobs []Job, send func(Event) error) error {
+	if r.Orca != nil {
+		return r.runOrca(ctx, jobs, send)
+	}
 	plans, err := r.plan(jobs)
 	if err != nil {
 		return err

@@ -21,6 +21,9 @@ func (r Runner) streamCommand(dir, branch, prior, prompt string) (*exec.Cmd, err
 	}
 	var cmd *exec.Cmd
 	state := filepath.Join(r.Home, "sessions", branch)
+	if r.Orca != nil {
+		state = filepath.Join(r.Orca.State, "sessions", branch)
+	}
 	if err := os.MkdirAll(state, 0700); err != nil {
 		return nil, err
 	}

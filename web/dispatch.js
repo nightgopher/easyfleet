@@ -2090,7 +2090,7 @@ const dispatch = (() => {
   const sessionLevel=k=>timeline.findLast(m=>m.source===k&&m.role==='user'&&!m.once)?.level??bound(chat(k))?.thinking_level??''
   const labelFor=(k,level=sessionLevel(k))=>{
     const a=bound(chat(k)),r=target(a)
-    return r?[host(r),tool(r),a.model,level&&('强度 '+(levelNames[level]||level))].filter(Boolean).join(' · '):'执行端不可用'
+    return r?[host(r),tool(r),chat(k)?.orca&&'Orca',a.model,level&&('强度 '+(levelNames[level]||level))].filter(Boolean).join(' · '):'执行端不可用'
   }
   const visibleSessions=()=>sessions.filter(s=>rootOf(s.id)===s.id||!chat(rootOf(s.id)))
   const projectName=s=>s.project_id?(projectByID(s.project_id)?.title||archivedProject(s.project_id)?.title||'项目不可用'):'临时工作区'
@@ -3591,7 +3591,7 @@ const dispatch = (() => {
   let readingSession=false,readError=''
   function blocked(){
     if(chat(current)?.read_only)return '该会话已转为只读，请在此项目新建对话'
-    if(chat(current)?.native&&pickedFiles().length)return '原生会话暂不支持附件'
+    if(chat(current)?.native&&pickedFiles().length)return '原生会话暂不支持附件，请新建带附件的会话'
     if(pickedFiles().length){
       if(isProduct(selected)&&pickedFiles().some(x=>!imageName(x.file.name)))return '产品讨论仅支持图片附件'
       const m=catalog.find(m=>m.id===model)
@@ -4083,7 +4083,8 @@ const dispatch = (() => {
       }else if(!original){
         const agent=await ensurePreset(...config)
         if(epoch!==turn)return
-        session=await call('/chat/sessions',{agent_id:agent.id,title:content.slice(0,48),...(projectID?{project_id:projectID}:{})})
+        session=await call('/chat/sessions',{agent_id:agent.id,title:content.slice(0,48),...(projectID?{project_id:projectID}:{}),
+          ...(policy?.orcaText&&projectID&&!files.length&&!dirMode&&!contextRole&&!auto()?{fleet_orca_text:true}:{})})
         sessions.unshift(session);historyList()
       }
       const key=original||primary(session.id)
@@ -4095,6 +4096,7 @@ const dispatch = (() => {
       if(chat(key)?.native){
         if(files.length)throw Error('原生会话暂不支持附件')
         if(fields?.fleet_effort)throw Error('原生会话暂不支持调整思考强度')
+        if(dirMode&&chat(key)?.orca)throw Error('Orca 会话使用独立 Git 工作树，请去掉目录指令')
         if(dirMode&&dirMode[1]!=='layerfs')throw Error('原生会话使用独立的 LayerFS 工作区')
       }
       const body={content:payload,steer,...fields}

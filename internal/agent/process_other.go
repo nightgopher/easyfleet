@@ -8,3 +8,4 @@ import "os/exec"
 func isolateProcess(cmd *exec.Cmd) {}
 func killGroup(cmd *exec.Cmd)      { _ = cmd.Process.Kill() }
 func groupGone(cmd *exec.Cmd) bool { return false }
+func stopTree(cmd *exec.Cmd) bool  { killGroup(cmd); return false }

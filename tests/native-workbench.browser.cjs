@@ -107,6 +107,8 @@ async function runPi(){
   fs.writeFileSync(root+'/routes.json',JSON.stringify(Object.fromEntries(['mac','mini','alice'].map(id=>[id,{slots:2,projects:{pr:['pi']},models:{pi:sample}}]))))
   const server=await start(process.env.FLEET_TEST_SERVER_BIN,['-dir',state,'-config',root+'/routes.json','serve'],device)
   const gatewayArgs=['-socket',socket,'-multica','http://127.0.0.1:'+fixture.address().port,'-api-origin','https://api.test','-ui-origin','https://preview.test']
+  env.FLEET_ORCA_ROUTES=root+'/orca.json'
+  fs.writeFileSync(env.FLEET_ORCA_ROUTES,JSON.stringify([{project:'pr',agent:'ag',provider:'pi',device:'mac',model:sample,path:'/home/demo/Projects/example'}]))
   const gateway=await start(process.env.FLEET_TEST_GATEWAY_BIN,gatewayArgs,socket)
   const draft={agent_id:'ag',project_id:'pr',title:'看板接管验收'}
   const create='/chat/sessions'
@@ -179,8 +181,23 @@ async function runPi(){
   await request('/tasks/'+head.task_id+'/cancel',{})
   assert.equal((await request(base+'/pending-task')).task_id,undefined)
   assert.deepEqual(errors,[])
+  const oc=await request(create,{...draft,fleet_orca_text:true})
+  assert(oc.orca&&oc.id.startsWith('efc-orca-'))
+  const ocSend=create+'/'+oc.id+'/messages'
+  await request(ocSend,{content:'/layerfs no'},422)
+  const ocTurn=await request(ocSend,{content:'orca'})
+  assert(ocTurn.task_id.startsWith('eft-'))
+  await p.goto('https://preview.test/#agent/'+oc.id)
+  await p.reload()
+  await p.waitForSelector('#stopTurn')
+  await p.locator('#messages').getByText(/Pi · Orca · fixture/).first().waitFor()
+  assert.deepEqual(errors,[])
   await browser.close();browser=null
+  await request('/tasks/'+ocTurn.task_id+'/cancel',{})
   if(process.env.FLEET_TEST_PI_BIN)await runPi()
+  fs.writeFileSync(env.FLEET_ORCA_ROUTES,'[]')
+  await request(ocSend,{content:'withdrawn'},409)
+  assert((await request(create)).find(s=>s.id===oc.id).read_only)
   await stop(gateway)
   env.FLEET_NATIVE_PROJECTS=''
   if(fs.existsSync(socket))fs.unlinkSync(socket)

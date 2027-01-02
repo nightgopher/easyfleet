@@ -9,6 +9,7 @@
 | 项目协作 | [项目工作台](project-workbench.md) | Issue 委派、会话分叉、任务进度和 Quiet 资料 |
 | 并行开发 | [LayerFS 使用与运维](layerfs.md) | 配置项目、选择挂载或导出、审核检查点和恢复现场 |
 | 独立调度 | [EasyFleet Server](native-scheduler.md) | 单机启动、设备领取、恢复任务、按项目切换和回退 |
+| 并行开发 | [Orca 项目会话](orca.md) | 指定设备和工具、独立 Git 工作树、会话续跑与回退 |
 | 本机执行 | [EasyFleet Agent](easyfleet-agent.md) | 从命令行并行执行、接收事件、恢复 Codex、Pi 和 Antigravity 对话 |
 | 执行架构 | [当前实现与迁移计划](execution-architecture.md) | EasyFleet、Multica 和 LayerFS 的职责，独立执行端的分阶段目标 |
 | 历史设计 | [Multica 接入评估](multica-integration.md) | 初始调度方案和上游接口参考 |

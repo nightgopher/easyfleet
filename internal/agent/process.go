@@ -32,6 +32,9 @@ func (r Runner) execute(ctx context.Context, dir, branch, prior, prompt string, 
 		cmd = exec.Command(r.Codex, "app-server", "--stdio")
 		cmd.Dir = dir
 		cmd.Env = append(r.environment(), "CODEX_HOME="+r.Home)
+		if r.Orca != nil {
+			cmd.Env = append(cmd.Env, "CODEX_HOME="+r.Home+"/.codex")
+		}
 		in, err = cmd.StdinPipe()
 		if err != nil {
 			return "", true, err
@@ -49,7 +52,13 @@ func (r Runner) execute(ctx context.Context, dir, branch, prior, prompt string, 
 	}
 	scanner := bufio.NewScanner(out)
 	scanner.Buffer(make([]byte, 64<<10), 16<<20)
+	confirmed := true
+	stopping := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
+		defer close(stopping)
+		if r.Orca != nil {
+			confirmed = stopTree(cmd)
+		}
 		out.Close()
 		if in != nil {
 			in.Close()
@@ -63,7 +72,9 @@ func (r Runner) execute(ctx context.Context, dir, branch, prior, prompt string, 
 		thread = s.thread
 		in.Close()
 	}
-	stop()
+	if !stop() {
+		<-stopping
+	}
 	if ctx.Err() != nil {
 		err = ctx.Err()
 	}
@@ -88,5 +99,5 @@ func (r Runner) execute(ctx context.Context, dir, branch, prior, prompt string, 
 			time.Sleep(50 * time.Millisecond)
 		}
 	}
-	return thread, groupGone(cmd), err
+	return thread, confirmed && groupGone(cmd), err
 }
