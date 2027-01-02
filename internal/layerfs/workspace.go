@@ -27,8 +27,9 @@ type fleetLayerConfig struct {
 	Binary   string `json:"binary"`
 	Root     string `json:"root"`
 	Projects map[string]struct {
-		Path    string `json:"path"`
-		Project string `json:"project"`
+		Path          string            `json:"path"`
+		Project       string            `json:"project"`
+		ParallelHomes map[string]string `json:"parallelHomes,omitempty"`
 	} `json:"projects"`
 }
 

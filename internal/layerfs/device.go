@@ -24,7 +24,7 @@ var identifier = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
 
 // Plan does not touch the Store. A local session cannot choose a branch,
 // attach to a Multica session, or supply an executable or working directory.
-func (d *Device) Plan(project, session, home string) (*Workspace, error) {
+func (d *Device) Plan(project, session, home, provider string) (*Workspace, error) {
 	b, ok := d.config.Projects[project]
 	if !ok || !identifier.MatchString(project) || !identifier.MatchString(session) {
 		return nil, errors.New("unknown project or invalid session")
@@ -35,9 +35,14 @@ func (d *Device) Plan(project, session, home string) (*Workspace, error) {
 	}
 	info, err := os.Stat(path)
 	if err != nil || !info.IsDir() || !filepath.IsAbs(home) || fleetLayerOverlaps(path, home) || fleetLayerOverlaps(d.config.Root, home) {
-		return nil, errors.New("project, Store and Codex home must be separate directories")
+		return nil, errors.New("project, Store and agent home must be separate directories")
 	}
-	m, err := fleetLayerBind(d.config, project, path, []string{"easyfleet-agent-v1", d.config.Root, b.Project, project, path, home, session})
+	identity := []string{"easyfleet-agent-v1", d.config.Root, b.Project, project, path, home, session}
+	// Preserve the original Codex branch names across upgrades.
+	if provider != "codex" {
+		identity = append(identity, provider)
+	}
+	m, err := fleetLayerBind(d.config, project, path, identity)
 	if err != nil {
 		return nil, err
 	}

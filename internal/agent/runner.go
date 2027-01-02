@@ -1,4 +1,4 @@
-// Package agent runs local, bounded Codex batches without a scheduler.
+// Package agent runs local, bounded agent batches without a scheduler.
 package agent
 
 import (
@@ -24,6 +24,7 @@ type Job struct {
 }
 
 type Event struct {
+	Provider   string `json:"provider"`
 	Session    string `json:"session"`
 	Type       string `json:"type"`
 	Branch     string `json:"branch,omitempty"`
@@ -37,12 +38,12 @@ type Event struct {
 }
 
 type Runner struct {
-	Project, Home, Codex, Model string
-	Timeout                     time.Duration
+	Project, Home, Provider, Codex, Pi, Agy, Model string
+	Timeout                                        time.Duration
 }
 
 // Run validates the complete batch before forking anything. Only the device
-// owner chooses the executable, model, project, timeout and private Codex home.
+// owner chooses the executable, model, project, timeout and private agent home.
 func (r Runner) Run(ctx context.Context, jobs []Job, output io.Writer) error {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		return errors.New("requires macOS or Linux")
@@ -50,20 +51,28 @@ func (r Runner) Run(ctx context.Context, jobs []Job, output io.Writer) error {
 	if len(jobs) < 1 || len(jobs) > 4 || r.Timeout <= 0 {
 		return errors.New("expected 1 to 4 tasks and a positive timeout")
 	}
-	binary, err := exec.LookPath(r.Codex)
-	if err != nil || !filepath.IsAbs(binary) {
-		return errors.New("Codex executable unavailable")
+	if r.Provider == "" {
+		r.Provider = "codex"
 	}
-	r.Codex = binary
+	commands := map[string]*string{"codex": &r.Codex, "pi": &r.Pi, "antigravity": &r.Agy}
+	command, ok := commands[r.Provider]
+	if !ok {
+		return errors.New("unsupported provider")
+	}
+	binary, err := exec.LookPath(*command)
+	if err != nil || !filepath.IsAbs(binary) {
+		return errors.New(r.Provider + " executable unavailable")
+	}
+	*command = binary
 	if !filepath.IsAbs(r.Home) {
-		return errors.New("specify an absolute -codex-home")
+		return errors.New("specify an absolute -home")
 	}
 	r.Home, err = filepath.EvalSymlinks(r.Home)
 	if err != nil {
-		return errors.New("Codex home unavailable")
+		return errors.New("agent home unavailable")
 	}
 	if fi, e := os.Stat(r.Home); e != nil || !fi.IsDir() || fi.Mode().Perm()&0077 != 0 {
-		return errors.New("use a dedicated private Codex directory (0700)")
+		return errors.New("use a dedicated private agent directory (0700)")
 	}
 	device, err := layerfs.Load()
 	if err != nil {
@@ -76,7 +85,7 @@ func (r Runner) Run(ctx context.Context, jobs []Job, output io.Writer) error {
 			return errors.New("duplicate session, empty prompt or prompt exceeds 64 KiB")
 		}
 		sessions[j.Session] = true
-		plans[i], err = device.Plan(r.Project, j.Session, r.Home)
+		plans[i], err = device.Plan(r.Project, j.Session, r.Home, r.Provider)
 		if err != nil {
 			return err
 		}
@@ -94,6 +103,7 @@ func (r Runner) Run(ctx context.Context, jobs []Job, output io.Writer) error {
 			defer wg.Done()
 			emit := func(e Event) {
 				e.Session = j.Session
+				e.Provider = r.Provider
 				mu.Lock()
 				defer mu.Unlock()
 				if writeErr == nil {
@@ -143,14 +153,14 @@ func (r Runner) runOne(ctx context.Context, w *layerfs.Workspace, j Job, emit fu
 	if readErr == nil {
 		prior = string(data)
 		if !validThread(prior) {
-			err = errors.New("invalid saved Codex thread")
+			err = errors.New("invalid saved agent thread")
 		}
 	} else if !os.IsNotExist(readErr) {
-		err = errors.New("cannot load Codex thread")
+		err = errors.New("cannot load agent thread")
 	}
 	if err == nil {
 		var thread string
-		thread, stopped, err = r.execute(ctx, dir, prior, j.Prompt, emit)
+		thread, stopped, err = r.execute(ctx, dir, w.Branch(), prior, j.Prompt, emit)
 		if err == nil && stopped && prior == "" {
 			err = saveThread(state, thread)
 		}

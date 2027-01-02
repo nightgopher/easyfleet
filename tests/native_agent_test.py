@@ -1,4 +1,4 @@
-"""Run real Codex and LayerFS against an unauthenticated, loopback-only fixture."""
+"""Run real Codex, Pi and LayerFS against an unauthenticated, loopback-only fixture."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -14,7 +14,44 @@ class Responses(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def pi(self):
+        items = json.loads(self.rfile.read(int(self.headers["Content-Length"])))["messages"]
+        commands = {"ALPHA": "printf alpha > result.txt", "BETA": "printf beta > result.txt",
+                    "PARTIAL": "printf partial > result.txt", "RESUME": "printf again >> result.txt"}
+        prompts = []
+        for item in items:
+            if item["role"] == "user":
+                content = item["content"]
+                text = content if isinstance(content, str) else content[0]["text"]
+                if text in commands:
+                    prompts.append(text)
+        if not prompts:
+            return self.send_error(400)
+        prompt = prompts[-1]
+        if items[-1]["role"] == "tool":
+            if prompt == "PARTIAL":
+                return self.send_error(400)
+            delta, reason = dict(content="done " + prompt), "stop"
+        else:
+            if prompt == "RESUME":
+                self.server.history = prompts
+            elif prompt != "PARTIAL":
+                self.server.barrier.wait(timeout=20)
+            fn = dict(name="bash", arguments=json.dumps(dict(command=commands[prompt])))
+            delta = dict(tool_calls=[dict(index=0, id="call_"+uuid.uuid4().hex, type="function", function=fn)])
+            reason = "tool_calls"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        for data, finish in [(dict(role="assistant", **delta), None), ({}, reason)]:
+            chunk = dict(id="chatcmpl-fixture", object="chat.completion.chunk", model="sample",
+                         choices=[dict(index=0, delta=data, finish_reason=finish)])
+            self.wfile.write(("data: " + json.dumps(chunk) + "\n\n").encode())
+        self.wfile.write(b"data: [DONE]\n\n")
+
     def do_POST(self):
+        if self.path == "/v1/chat/completions":
+            return self.pi()
         if self.path != "/v1/responses":
             return self.send_error(404)
         request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
@@ -57,24 +94,35 @@ class Responses(BaseHTTPRequestHandler):
         self.wfile.write(reply.encode())
 
 
-@unittest.skipUnless(os.getenv("FLEET_TEST_LAYERFS_BIN") and os.getenv("FLEET_TEST_CODEX_BIN"),
-                     "requires explicit LayerFS and Codex executables")
+@unittest.skipUnless(os.getenv("FLEET_TEST_LAYERFS_BIN"),
+                     "requires LayerFS")
 class NativeAgentTest(unittest.TestCase):
-    def test_parallel_checkpoint_and_resume(self):
+    @unittest.skipUnless(os.getenv("FLEET_TEST_CODEX_BIN"), "requires Codex")
+    def test_codex(self):
+        self.parallel("codex")
+
+    @unittest.skipUnless(os.getenv("FLEET_TEST_PI_BIN"), "requires Pi")
+    def test_pi(self):
+        self.parallel("pi")
+
+    def test_antigravity_protocol(self):
+        self.parallel("antigravity")
+
+    def parallel(self, provider):
         with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Responses) as stub:
             stub.barrier = threading.Barrier(2)
             stub.history = []
             worker = threading.Thread(target=stub.serve_forever)
             worker.start()
             try:
-                self.exercise(Path(tmp).resolve(), stub)
+                self.exercise(Path(tmp).resolve(), stub, provider)
             finally:
                 stub.shutdown()
                 worker.join()
 
-    def exercise(self, root, stub):
+    def exercise(self, root, stub, provider):
         layer = os.environ["FLEET_TEST_LAYERFS_BIN"]
-        codex = os.environ["FLEET_TEST_CODEX_BIN"]
+
         agent = root / "easyfleet-agent"
         subprocess.run(["go", "build", "-o", agent, "./cmd/easyfleet-agent"],
                        cwd=Path(__file__).resolve().parents[1], check=True)
@@ -92,6 +140,22 @@ requires_openai_auth=false
 stream_max_retries=0
 request_max_retries=0
 ''')
+        if provider == "pi":
+            pi = home / ".pi" / "agent"
+            pi.mkdir(parents=True)
+            fixture = dict(baseUrl=f"http://127.0.0.1:{stub.server_port}/v1", api="openai-completions",
+                           apiKey="fixture", models=[dict(id="sample")])
+            (pi / "models.json").write_text(json.dumps(dict(providers=dict(fixture=fixture))))
+            args = ["-provider", "pi", "-pi", os.environ["FLEET_TEST_PI_BIN"], "-home", home,
+                    "-model", "fixture/sample"]
+        elif provider == "antigravity":
+            agy = root / "agy"
+            source = Path(__file__).parent / "fixtures" / "agent_agy.py"
+            agy.write_text("#!/usr/bin/env python3\n" + source.read_text())
+            agy.chmod(0o700)
+            args = ["-provider", provider, "-agy", agy, "-home", home]
+        else:
+            args = ["-codex", os.environ["FLEET_TEST_CODEX_BIN"], "-codex-home", home]
         project = "fleet/demo"
         config = root / "config"
         config.write_text(json.dumps(dict(mode="export", root=str(store), binary=layer,
@@ -108,7 +172,7 @@ request_max_retries=0
         base = call("branch", "get", project, "main")["commit"]
 
         def run(**jobs):
-            proc = subprocess.run([agent, "-codex", codex, "-codex-home", home, "-project", "p", "-timeout", "35s"],
+            proc = subprocess.run([agent, *args, "-project", "p", "-timeout", "35s"],
                                   input=json.dumps([dict(session=k, prompt=v) for k, v in jobs.items()]),
                                   cwd=root, text=True, capture_output=True, env=dict(
                                       HOME=str(root), PATH=os.environ["PATH"], FLEET_LAYERFS_CONFIG=str(config)))
@@ -123,6 +187,7 @@ request_max_retries=0
             for session, prompt in jobs.items():
                 events = [e for e in map(json.loads, proc.stdout.splitlines()) if e["session"] == session]
                 self.assertEqual(events[-1]["type"], "completed")
+                self.assertTrue(all(e["provider"] == provider for e in events))
                 self.assertEqual(events[-1]["changes"], 1)
                 self.assertIn("done " + prompt, [e.get("text") for e in events if e["type"] == "message"])
                 self.assertEqual([e.get("resumed", False) for e in events if e["type"] == "thread"],
@@ -133,7 +198,8 @@ request_max_retries=0
         a, b = run(a="ALPHA", b="BETA").values()
         self.assertNotEqual(a["branch"], b["branch"])
         resumed = run(a="RESUME")["a"]
-        self.assertEqual(stub.history, ["ALPHA", "RESUME"])
+        if provider != "antigravity":
+            self.assertEqual(stub.history, ["ALPHA", "RESUME"])
         self.assertEqual(a["branch"], resumed["branch"])
         self.assertNotEqual(a["checkpoint"], resumed["checkpoint"])
         partial = run(c="PARTIAL")

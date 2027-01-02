@@ -348,3 +348,79 @@ func TestFleetLayerRuntimeCleanup(t *testing.T) {
 		t.Fatal("accepted symlink")
 	}
 }
+
+func TestFleetLayerProviderGrants(t *testing.T) {
+	root, _ := filepath.EvalSymlinks(t.TempDir())
+	task, a := fleetLayerFixture(t, "/usr/bin/false", root)
+	cfg, err := fleetLayerConfigFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := cfg.Projects["p"]
+	b.ParallelHomes = map[string]string{}
+	for _, provider := range []string{"pi", "antigravity"} {
+		dir, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.Chmod(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		b.ParallelHomes[provider] = dir
+	}
+	cfg.Projects["p"] = b
+	save := func() {
+		data, _ := json.Marshal(cfg)
+		if err := os.WriteFile(os.Getenv("FLEET_LAYERFS_CONFIG"), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save()
+	branches := map[string]bool{}
+	caps := strings.Join(fleetLayerCapabilities(nil), ",")
+	for _, provider := range []string{"codex", "pi", "antigravity"} {
+		if provider != "codex" && !strings.Contains(caps, "ef-lfs-148de9c5a7a44d19e56cd9ae-"+provider) {
+			t.Fatal("missing scoped grant", provider)
+		}
+		task.ChatMessage = "/isolated 修改"
+		plan := fleetPlan(task, provider, "mac", true)
+		if !plan.fleetLayer || plan.fleetReadOnly || !localDirectoryLockExempt(plan) {
+			t.Fatal("incorrect plan", provider)
+		}
+		m, err := fleetLayerPlan(plan, provider, false, a)
+		if err != nil || branches[m.branch] {
+			t.Fatal("invalid or reused branch", provider, err)
+		}
+		branches[m.branch] = true
+		if provider != "codex" {
+			task.ChatMessage = "/ask 查看"
+			task.PriorSessionID, task.PriorWorkDir = "old", "old"
+			read := fleetPlan(task, provider, "mac", true)
+			if !read.fleetReadOnly || read.fleetLayer || fleetUseWorktree(read, a) || read.PriorSessionID != "" || read.PriorWorkDir != "" {
+				t.Fatal("read reused writable state")
+			}
+			if _, err := fleetParallelPlan(read, provider, false, a, true); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := fleetLayerPlan(read, provider, false, a); err == nil {
+				t.Fatal("writable read")
+			}
+		}
+		if _, err = fleetLayerPlan(plan, provider, true, a); err == nil {
+			t.Fatal("custom runtime")
+		}
+		task.ChatMessage = "/layerfs 继续"
+		next, err := fleetLayerPlan(fleetPlan(task, provider, "mac", true), provider, false, a)
+		if err != nil || next.branch != m.branch {
+			t.Fatal("continuation changed branch", provider, err)
+		}
+	}
+	b.ParallelHomes["pi"] = a.RealPath
+	save()
+	if _, err := fleetLayerPlan(task, "pi", false, a); err == nil {
+		t.Fatal("accepted project as home")
+	}
+	if strings.Contains(strings.Join(fleetLayerCapabilities(nil), ","), "-pi") {
+		t.Fatal("advertised invalid grant")
+	}
+}

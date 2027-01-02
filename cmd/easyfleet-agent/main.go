@@ -36,17 +36,28 @@ func readJobs(input io.Reader) ([]agent.Job, error) {
 func run() error {
 	var r agent.Runner
 	flag.StringVar(&r.Project, "project", "", "project ID in FLEET_LAYERFS_CONFIG")
-	flag.StringVar(&r.Home, "codex-home", "", "dedicated private Codex directory")
+	flag.StringVar(&r.Provider, "provider", "codex", "codex, pi or antigravity")
+	flag.StringVar(&r.Home, "home", "", "dedicated private provider directory")
+	var legacy string
+	flag.StringVar(&legacy, "codex-home", "", "legacy Codex alias for -home")
+	flag.StringVar(&r.Pi, "pi", "pi", "Pi executable")
+	flag.StringVar(&r.Agy, "agy", "agy", "Antigravity executable")
 	flag.StringVar(&r.Codex, "codex", "codex", "Codex executable")
-	flag.StringVar(&r.Model, "model", "", "override configured Codex model")
+	flag.StringVar(&r.Model, "model", "", "override configured model")
 	flag.DurationVar(&r.Timeout, "timeout", 30*time.Minute, "time limit per task, excluding checkpoint cleanup")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, `Usage: easyfleet-agent -project ID -codex-home DIR < jobs.json
+		fmt.Fprintln(os.Stderr, `Usage: easyfleet-agent -project ID -home DIR [-provider NAME] < jobs.json
 stdin: [{"session":"ui","prompt":"..."}] (1-4 independent sessions)
 stdout: one JSON event per line`)
 		flag.PrintDefaults()
 	}
 	flag.Parse()
+	if legacy != "" {
+		if r.Provider != "codex" || r.Home != "" {
+			return errors.New("use -home with a dedicated directory for the selected provider")
+		}
+		r.Home = legacy
+	}
 	if flag.NArg() != 0 || r.Project == "" || r.Home == "" {
 		flag.Usage()
 		return errors.New("invalid arguments")

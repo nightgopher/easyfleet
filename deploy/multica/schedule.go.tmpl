@@ -66,16 +66,26 @@ func fleetPlan(task Task, provider, daemonID string, builtin bool) Task {
 	isolate := explicit || (fleetJob.MatchString(text) && !fleetJobQuestion.MatchString(text))
 	a, err := localDirectoryAssignmentForTask(task, daemonID)
 	// The local binding identifies the authorised source. For a configured
-	// Codex chat, resolve isolation before any Git discovery or snapshot lock.
-	if !task.fleetLayer && builtin && provider == "codex" && task.ChatSessionID != "" && task.IssueID == "" &&
+	// built-in chat, resolve isolation before any Git discovery or snapshot lock.
+	if !task.fleetLayer && builtin && (provider == "codex" || provider == "pi" || provider == "antigravity") && task.ChatSessionID != "" && task.IssueID == "" &&
 		task.ProjectID != "" && (isolate || a.UsesWorktree()) {
 		// A mapped project with a missing binary must still enter the
 		// LayerFS plan and fail validation, never fall through to Git.
 		c, _ := fleetLayerConfigFromEnv()
 		if len(c.Projects) <= fleetLayerTagLimit {
-			_, task.fleetLayerBound = c.Projects[task.ProjectID]
+			task.fleetLayerBound = fleetParallelEnabled(c, task.ProjectID, provider)
 			task.fleetLayer = task.fleetLayerBound && !task.fleetReadOnly
 		}
+	}
+	if builtin && (provider == "pi" || provider == "antigravity") && fleetReadRequest(task) && strings.HasPrefix(text, "/ask ") {
+		// Validate the grant and source again before starting the CLI. Never
+		// attach a read request to the last writable session or checkout.
+		task.fleetReadOnly = true
+		task.fleetLayer = false
+		task.fleetLayerBound = true
+		task.PriorSessionID = ""
+		task.PriorWorkDir = ""
+		task.Repos = nil
 	}
 	if task.fleetReadOnly {
 		return task

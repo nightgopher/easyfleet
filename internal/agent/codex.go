@@ -6,11 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
 func validThread(id string) bool {
@@ -151,61 +148,4 @@ func (s *server) run(dir, prior, prompt, model string) error {
 			}
 		}
 	}
-}
-
-// Use a fresh process per turn. Do not forward the controller's tokens,
-// proxy credentials, shell hooks or runtime configuration to the child.
-func (r Runner) execute(ctx context.Context, dir, prior, prompt string, emit func(Event)) (thread string, stopped bool, err error) {
-	if ctx.Err() != nil {
-		return "", true, ctx.Err()
-	}
-	cmd := exec.Command(r.Codex, "app-server", "--stdio")
-	cmd.Dir = dir
-	cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "CODEX_HOME=" + r.Home, "HOME=" + r.Home, "LANG=en_US.UTF-8", "NO_PROXY=127.0.0.1,localhost,::1"}
-	isolateProcess(cmd)
-	in, err := cmd.StdinPipe()
-	if err != nil {
-		return "", true, err
-	}
-	defer in.Close()
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		return "", true, err
-	}
-	defer out.Close()
-	if err = cmd.Start(); err != nil {
-		return "", true, errors.New("failed to start Codex App Server")
-	}
-	scanner := bufio.NewScanner(out)
-	scanner.Buffer(make([]byte, 64<<10), 16<<20)
-	s := server{input: json.NewEncoder(in), output: scanner, emit: emit}
-	// Closing both pipes also unblocks a stalled handshake or a full write.
-	stop := context.AfterFunc(ctx, func() { in.Close(); out.Close() })
-	err = s.run(dir, prior, prompt, r.Model)
-	stop()
-	if ctx.Err() != nil {
-		err = ctx.Err()
-	}
-	in.Close()
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	select {
-	case waitErr := <-done:
-		if waitErr != nil && err == nil {
-			err = errors.New("Codex exited abnormally")
-		}
-	case <-time.After(3 * time.Second):
-		killGroup(cmd)
-		<-done
-		if err == nil {
-			err = errors.New("Codex shutdown timed out")
-		}
-	}
-	if !groupGone(cmd) {
-		killGroup(cmd)
-		for i := 0; i < 40 && !groupGone(cmd); i++ {
-			time.Sleep(50 * time.Millisecond)
-		}
-	}
-	return s.thread, groupGone(cmd), err
 }

@@ -67,7 +67,7 @@ func TestTimeoutDuringHandshake(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
 	defer cancel()
-	_, stopped, err := (Runner{Home: dir, Codex: path}).execute(ctx, dir, "", "prompt", func(Event) {})
+	_, stopped, err := (Runner{Home: dir, Codex: path}).execute(ctx, dir, "branch", "", "prompt", func(Event) {})
 	if !errors.Is(err, context.DeadlineExceeded) || !stopped {
 		t.Fatal(stopped, err)
 	}

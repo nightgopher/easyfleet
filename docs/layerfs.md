@@ -1,23 +1,23 @@
-# 在同一台设备上并行使用 LayerFS 和 Codex
+# 在同一台设备上并行使用 LayerFS 和 Codex、Pi、Antigravity
 
 **LayerFS 并行开发不需要 Git Worktree。** 在启用 LayerFS 的设备上，项目目录用于核对绑定。工作文件来自 LayerFS Store，挂载和导出都直接基于会话分支。没有 Git 仓库也可以从分叉走到试合并。
 
-在工作台打开项目对话，点「分叉」并选一个已配置该项目的内置 Codex。执行方式默认选中「LayerFS · 独立分支」。填写第一项要求。点「追加任务」可再写三项。检查发送的背景后确认。工作台逐个创建新会话并提交，实际并发数受执行设备和 Agent 配额限制。创建中断时先检查已有对话，避免重复派发。
+在工作台打开项目对话，点「分叉」并选一个已配置该项目的内置 Codex、Pi 或 Antigravity。执行方式默认选中「LayerFS · 独立分支」。可以同时选择已启用的多款工具，分别执行相同要求。只选一个工具时，填写第一项要求。点「追加任务」可再写三项。检查发送的背景后确认。工作台逐个创建新会话并提交，实际并发数受执行设备和 Agent 配额限制。创建中断时先检查已有对话，避免重复派发。
 
-单个任务在「本条执行方式」选择 LayerFS，或输入 `/layerfs 修改要求`。同一项目、Agent、设备和对话使用稳定的分支名。工作台根据当前会话自己的用户消息恢复执行方式，刷新后普通消息和排队消息会自动带上 `/layerfs`。切回「自动判断」时会提醒可能写入原目录。选「只读提问」只读取原项目，下一轮恢复分支。已匹配的设备和项目不显示 Git 独立工作树选项。其他客户端仍须逐条加前缀，交接和临时委派不继承分支。
+单个任务在「本条执行方式」选择 LayerFS，或输入 `/layerfs 修改要求`。同一项目、Agent、设备和对话使用稳定的分支名。工作台根据当前会话自己的用户消息恢复执行方式，刷新后普通消息和排队消息会自动带上 `/layerfs`。切回「自动判断」时会提醒可能写入原目录。选「只读提问」从临时目录读取原项目，下一轮恢复分支。已匹配的设备和项目不显示 Git 独立工作树选项。其他客户端仍须逐条加前缀，交接和临时委派不继承分支。
 
 新对话从 LayerFS 的 main 开始，不继承父对话分支或本机未提交的改动。分叉时可以带上经确认的对话背景。
 
 ## 哪些任务走 LayerFS
 
-| 入口 | 已配置项目的内置 Codex 直接对话 |
+| 入口 | 已配置项目和工具的直接对话 |
 | --- | --- |
 | 工作台分叉 | 每项要求新建一个会话分支，最多 4 项 |
 | 工作台从 GitHub 或 GitLab 委派 Issue | 新建一个会话，在分支内复现、修复、测试。请把必要的 Issue 内容放进背景。默认不要求创建 PR/MR |
-| `/layerfs`、兼容命令 `/isolated`、自动识别为需要隔离的发布、下载或验收请求 | 使用会话分支，跳过 Git 快照和工作树。仍受网络限制，不会自动发布 |
+| `/layerfs`、兼容命令 `/isolated`、自动识别为需要隔离的发布、下载或验收请求 | 使用会话分支，跳过 Git 快照和工作树。按工具的网络策略执行，不会自动发布 |
 | 项目原先绑定 `worktree` | 保留资源配置，普通写任务使用 LayerFS，不再创建 Git 工作树 |
 | 项目绑定 `in_place` | 未选择隔离的普通对话仍按原目录规则执行。要保证沿用分支，请确认发送栏显示 LayerFS |
-| `/ask` | 使用只读沙箱查看项目源目录 |
+| `/ask` | 查看项目源目录。Codex 使用只读沙箱，Pi 仅启用读取和搜索工具，Antigravity 进入计划模式。后两者通过系统沙箱阻止写入项目 |
 
 工作台委派 Issue 创建的是项目对话。Multica 原生 Issue 任务、自动化、其他工作区和未配置 LayerFS 的项目沿用原调度策略。设备与项目配置变更后需刷新运行时注册信息和工作台。显式 `/layerfs` 无法核对授权时停止执行。
 
@@ -29,7 +29,7 @@
 2. `deploy/multica/schedule.go.tmpl` 在获取原目录锁之前确定执行方式。LayerFS 任务清除上次执行的工作目录、模型会话指针和检出提示。只使用 EasyFleet 项目直接对话，不接管 Issue、自动化或其他工作区。
 3. `deploy/multica/layerfs.go.tmpl` 和 `internal/layerfs/workspace.go` 核对项目、设备真实路径和本地授权，从 main 分叉或复用会话分支。用独占目录 `run-<分支名>` 防止并发进入同一分支。同设备不同分支不等待原目录锁。
 4. `internal/layerfs/mount.go` 调用 `workspace mount --host`，验证返回的分支、检查点和挂载路径，使用独立进程读写并移除一个临时文件。原生路径不导出项目，也不逐文件计算基线哈希。macOS 使用本机 NFS，首次可能要求允许 Multica 访问网络卷。Linux 使用 FUSE。挂载和探测共限 25 秒，其中读写最多 8 秒。
-5. `deploy/build_multica_peer.py` 把独立目录交给 Multica，保留任务领取、取消与消息回传。Codex 使用 workspaceWrite，命令网络和提权关闭。沙箱只约束 Codex，外部工具仍需独立授权。仅接入可信项目。
+5. `deploy/build_multica_peer.py` 把独立目录交给 Multica，保留任务领取、取消与消息回传。Codex 使用 workspaceWrite，命令网络和提权关闭。Pi 和 Antigravity 使用进程级文件写入限制，仍需单独控制网络和外部工具。仅接入可信项目。
 6. 进程结束且清理完运行文件后，原生模式用 `workspace status` 刷新写入，分页检查 `workspace changes`，用挂载时的版本执行 `workspace commit --expected`。再次核对分支头、挂载版本和未提交变更，确认干净后才卸载、释放独占目录。导出模式用 `file apply --expected` 提交差异，再导出检查点核对全树。两者都尝试保存失败和取消任务的部分进展。成功时回复附分支、检查点和实际模式。
 7. 工作台从选中分支的最新答复提取检查点，生成试合并命令。设备上的 `deploy/layerfs_review.py` 使用同一份配置和 Store，创建单独的审查分支。工作台不会直接运行本机命令。
 
@@ -63,6 +63,27 @@ layerfs project init fleet/demo "$HOME/ef-sample"
 }
 ```
 
+### 为项目启用 Pi 和反重力
+
+工作台默认只为已绑定的项目启用 Codex。使用新版定制执行端，在目标项目的 `path` 和 `project` 同级添加 `parallelHomes`，只填要启用的工具。下面是一条完整的项目绑定。
+
+```json
+{
+  "path": "/Users/example/ef-sample",
+  "project": "fleet/demo",
+  "parallelHomes": {
+    "pi": "/Users/example/ef-pi",
+    "antigravity": "/Users/example/ef-antigravity"
+  }
+}
+```
+
+每个工具目录必须预先创建，权限 0700，使用真实绝对路径，放在项目和 Store 外。按[写入与权限](easyfleet-agent.md#写入与权限)准备工具及模型。执行端额外允许写入该次运行的 Pi 会话文件或 Antigravity 日志文件。工作台通道每轮清除旧工具会话指针，依靠对话背景和会话分支继续工作。本机 Agent 另行保存工具会话 ID。两条通道不共享会话。
+
+重新注册后，执行端按项目标记追加 `-pi` 或 `-antigravity`，界面仅对相应内置工具开放并行。旧设备、自定义命令、其他项目不会继承该能力。移除某项配置即可停用相应入口，刷新前的显式请求也会重新校验。超过 64 个项目时，额外工具使用显式 `/layerfs` 命令并在设备端核验。
+
+### 选择存储方式
+
 | mode | 行为 |
 | --- | --- |
 | `auto`（已配置时的默认值） | 优先原生。明确不支持、不可用、容量不足或拒绝权限时可导出。探测失败需先确认卸载成功。 |
@@ -83,6 +104,8 @@ python3 tests/layerfs_review_test.py
 # 仅在需要实际挂载的测试设备设置 FLEET_TEST_LAYERFS_MOUNT=1
 FLEET_TEST_LAYERFS_MOUNT=1 python3 deploy/build_multica_peer.py "$MULTICA_SERVER_DIR" "$OUTPUT"
 node tests/desk.browser.cjs
+DESK_PROVIDER=pi node tests/desk.browser.cjs
+DESK_PROVIDER=antigravity node tests/desk.browser.cjs
 node tests/directory.browser.cjs
 ```
 

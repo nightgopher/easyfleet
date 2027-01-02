@@ -1,6 +1,11 @@
 package agent
 
-import "testing"
+import (
+	"log/slog"
+	"slices"
+	"strings"
+	"testing"
+)
 
 func TestFleetReadPolicy(t *testing.T) {
 	p := map[string]any{}
@@ -21,5 +26,19 @@ func TestFleetLayerPolicy(t *testing.T) {
 	sb := p["sandboxPolicy"].(map[string]any)
 	if p["cwd"] != "/mount" || sb["type"] != "workspaceWrite" || sb["writableRoots"].([]string)[0] != "/mount" || sb["networkAccess"] != false || p["approvalPolicy"] != "never" {
 		t.Fatal(p)
+	}
+}
+
+func TestFleetAntigravityPolicy(t *testing.T) {
+	for _, read := range []bool{true, false} {
+		opts := ExecOptions{FleetLayer: !read, FleetReadOnly: read, FleetReadSource: "/source", Cwd: "/branch", CustomArgs: []string{"--mode", "auto"}}
+		args := buildAntigravityArgs("prompt", "log", 0, opts, false, slog.Default())
+		mode := "accept-edits"
+		if read {
+			mode = "plan"
+		}
+		if slices.Contains(args, "--dangerously-skip-permissions") || !slices.Contains(args, "--sandbox") || !slices.Contains(args, "--no-server") || slices.Contains(args, "auto") || !strings.Contains(strings.Join(args, " "), "--mode "+mode) || slices.Contains(args, "/source") != read {
+			t.Fatal("unsafe Antigravity args", args)
+		}
 	}
 }

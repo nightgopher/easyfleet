@@ -3454,10 +3454,14 @@ const dispatch = (() => {
   const levels=()=>catalog.find(m=>m.id===model)?.thinking?.supported_levels||[]
   const loadingCatalog=()=>!catalog.length&&discovery==='正在读取模型…'
   const supportsDirectory=r=>projectID&&localDir(r)&&r?.metadata?.capabilities?.includes('easyfleet-directory-v1')
-  const canAsk=r=>supportsDirectory(r)&&r.provider==='codex'&&!r.profile_id
-  const layerPreferred=r=>canAsk(r)&&!!layerTag&&r.metadata.capabilities.includes('easyfleet-layerfs-scoped-v1')&&r.metadata.capabilities.includes(layerTag)
-  const canLayer=r=>canAsk(r)&&r.metadata.capabilities.includes('easyfleet-layerfs-v1')&&
-    (r.metadata.capabilities.includes('easyfleet-layerfs-scoped-v1')?layerPreferred(r):localDir(r).execution_mode!=='worktree')
+  // Older peers only know Codex. Extra tools require a project-specific
+  // grant from the device, including for read-only project access.
+  const layerTool=r=>supportsDirectory(r)&&!r.profile_id&&(r.provider==='codex'||
+    (['pi','antigravity'].includes(r.provider)&&!!layerTag&&r.metadata.capabilities.includes(layerTag+'-'+r.provider)))
+  const layerPreferred=r=>layerTool(r)&&!!layerTag&&r.metadata.capabilities.includes('easyfleet-layerfs-scoped-v1')&&r.metadata.capabilities.includes(layerTag)
+  const canAsk=r=>layerTool(r)&&(r.provider==='codex'||layerPreferred(r))
+  const canLayer=r=>layerTool(r)&&r.metadata.capabilities.includes('easyfleet-layerfs-v1')&&
+    (r.metadata.capabilities.includes('easyfleet-layerfs-scoped-v1')?layerPreferred(r):canAsk(r)&&localDir(r).execution_mode!=='worktree')
   const modePrefix=/^\/(ask(?= |$)|isolated(?= |$)|layerfs)(?:\s+|$)/
   // Derive continuity only from this session's own requests, never a linked
   // conversation, assistant output or a quoted command inside the message.
@@ -4029,8 +4033,8 @@ const dispatch = (() => {
       if(!content.slice(dirMode[0].length).trim())return toast('请在命令后输入任务')
       if(steer)return toast('执行方式只能用于新一轮，请选择排队')
       if(!supportsDirectory(selected)||isProduct(selected))return toast('请先选择支持此模式的项目执行设备')
-      if(dirMode[1]==='layerfs'&&!canLayer(selected))return toast('请使用已为该项目启用 LayerFS 的内置 Codex')
-      if(dirMode[1]==='ask'&&!canAsk(selected))return toast('只读提问需要支持只读沙箱的 Codex')
+      if(dirMode[1]==='layerfs'&&!canLayer(selected))return toast('请使用已为该项目启用 LayerFS 的内置 Codex、Pi 或 Antigravity')
+      if(dirMode[1]==='ask'&&!canAsk(selected))return toast('请选择已为此项目启用只读提问的工具')
     }
     const kbKey=knowledgeKey(),kbSelection=knowledgeDrafts.get(kbKey),kbProject=projectID
     const epoch=++turn,original=current,sourceDraft=draftKey(),box=$('#prompt')

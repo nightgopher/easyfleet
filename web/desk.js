@@ -217,7 +217,7 @@ window.projectDesk=function(api){
       '<label>执行方式<select name="mode"></select></label>'+
       (background?'<label>将发送的背景（可编辑）<textarea name="background" rows="6">'+esc(background.slice(-12000))+'</textarea></label><small>'+(limited?'已截取最后 12000 字。':'')+'仅包含显示的正文，不带附件、工具记录或隐藏引用。请确认所选设备和模型可以接收这些内容。</small>':'')+
       '<label>本次要求<textarea name="task" required rows="3" maxlength="2500" placeholder="在这个分支里继续讨论什么？">'+esc(task)+'</textarea></label>'+
-      (layer&&!issue?'<fieldset hidden disabled data-layer><legend>LayerFS 并行任务</legend><small>从已配置的快照开始，不包含原目录的实时修改。每个任务新建对话，后续消息默认沿用独立分支。保存后不自动合并。选择一台设备可追加不同要求。</small><button type="button" data-more>＋ 追加任务</button></fieldset>':'')+
+      (layer&&!issue?'<fieldset hidden disabled data-layer><legend>LayerFS 并行任务</legend><small>从已配置的快照开始，不包含原目录的实时修改。每个任务新建对话，后续消息默认沿用独立分支。保存后不自动合并。选择一个工具可追加不同要求，也可多选工具并行执行同一要求。</small><button type="button" data-more>＋ 追加任务</button></fieldset>':'')+
       '<small data-mode-note></small><button class="primary">确认并发送</button></form>'
     const form=body.firstChild
     const panel=form.querySelector('[data-layer]'),modeSelect=form.elements.mode
@@ -247,10 +247,11 @@ window.projectDesk=function(api){
       if(!issue&&!scoped)modeSelect.add(new Option('继续讨论 · 使用当前目录','chat'))
       if(project){
         if(!scoped)modeSelect.add(new Option('Git 独立工作树 · 开发并测试','isolated'))
-        modeSelect.add(new Option('只读分析 · Codex','ask'))
+        if(selected.length&&selected.every(api.canAsk))modeSelect.add(new Option('只读分析','ask'))
       }
-      const keep=previous==='ask'||(previous==='layerfs'&&available)
-      modeSelect.value=keep?previous:scoped&&available?'layerfs':scoped?'ask':issue?'isolated':'chat'
+      const keep=(previous==='ask'&&selected.every(api.canAsk))||(previous==='layerfs'&&available)
+      if(!modeSelect.options.length)modeSelect.add(new Option('所选工具没有共同执行方式',''))
+      modeSelect.value=keep?previous:scoped&&available?'layerfs':scoped?modeSelect.options[0].value:issue?'isolated':'chat'
       if(previous&&previous!==modeSelect.value)status.textContent='设备选择已变化，请核对执行方式和任务要求。'
       showMode()
     }
@@ -282,9 +283,10 @@ window.projectDesk=function(api){
       e.preventDefault()
       const f=new FormData(form),rs=f.getAll('rt').map(i=>options[Number(i)]),mode=f.get('mode'),text=f.get('task').trim(),label=f.get('name').trim()
       if(!rs.length||!text||!label||rs.length>4||issue&&rs.length!==1){status.textContent='请填写标题和要求，委派选一位，分叉最多选四位。';return}
+      if(!mode){status.textContent='请选择均已为此项目启用 LayerFS 的工具。';return}
       if(rs.length>1&&mode==='chat'){status.textContent='并行任务请选择独立执行方式或只读模式。';return}
       const extra=f.getAll('extra').map(s=>s.trim())
-      if(extra.length&&(mode!=='layerfs'||rs.length!==1||extra.length>3||extra.some(s=>!s))){status.textContent='追加任务时请选择一个 Codex，并填写每个任务的要求。';return}
+      if(extra.length&&(mode!=='layerfs'||rs.length!==1||extra.length>3||extra.some(s=>!s))){status.textContent='追加任务时请选择一个已启用 LayerFS 的工具，并填写每个任务的要求。';return}
       if(mode==='chat'&&/^\/layerfs(?:\s|$)/.test(text)){status.textContent='请先选择 LayerFS 执行方式。';return}
       const jobs=rs.map(r=>({r,text})).concat(extra.map(text=>({r:rs[0],text})))
       const bg=f.get('background')?.trim()

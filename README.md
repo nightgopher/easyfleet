@@ -11,7 +11,7 @@
 - **10 秒零依赖本机体验（`--local` / `--demo`）**：无需提前部署 Tailscale、Multica 或 Bield，单二进制自动采集本机实时 CPU / 内存 / 磁盘并启动内置工作台，快速体验核心交互。
 - **同一段对话里跨设备交接（`/handoff`）**：一轮结束后点「交接」或输入 `/handoff`，核对可编辑 Markdown 摘要即可切到另一台机器继续；临时查询别的主机用 `@ 仅本条`，不修改默认设备。
 - **同设备自由切换 Agent 与模型**：在同一台机器上按需切换 EasyAgent、Claude Code、Codex、Pi 等在线工具和模型。工作台与执行端[同步升级](docs/deployment.md#在原会话调整思考强度)后，只调思考强度会沿用原会话。
-- **同设备并行开发（可选）** 在私网工作台用 [LayerFS](docs/layerfs.md) 一次创建最多四个 Codex 会话。各会话从同一个项目的基础快照分叉，分别保存检查点，可在独立审查分支上试合并。需要配置执行端和项目，单机体验模式不包含此能力。
+- **同设备并行开发（可选）** 在私网工作台用 [LayerFS](docs/layerfs.md) 一次创建最多四个会话，可选已配置的 Codex、Pi 和 Antigravity。各会话从同一个项目的基础快照分叉，分别保存检查点，可在独立审查分支上试合并。需要配置执行端和项目，单机体验模式不包含此能力。
 - **只读监控与诚实状态标示**：实时展示 macOS / Linux 的 CPU、内存与磁盘余量，明确区分网络在线、采集端可用与数据过期，不拿陈旧采样误导判断。
 - **弱网稳定的大文件上传与快捷输入**：附件采用 512 KiB 分片顺序上传 + 单片重试 + 实时进度与取消，在纯 DERP 中继下也能稳定传完视频；输入框支持 `↑ / ↓` 翻看历史输入，发送中切换会话自动在后台完成提交。
 - **多设备授权目录与隐私边界**：按设备白名单浏览授权项目目录，不读取整个主目录；支持手机扫码审批配对，SSH 访问、部署账号与模型授权各自独立管理。
@@ -77,7 +77,7 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o easyfleet-workbench 
 | 新设备邀请、手机审批配对与 Mac 接入助手 | [设备接入与审批](docs/device-enrollment.md) |
 | 分叉对话、委派 Issue 与汇总进度 | [项目工作台](docs/project-workbench.md) |
 | 配置 LayerFS、试合并与恢复 | [LayerFS 并行开发指南](docs/layerfs.md) |
-| 在本机独立执行并续跑 Codex 任务 | [EasyFleet Agent](docs/easyfleet-agent.md) |
+| 在本机独立执行并续跑 Codex、Pi、Antigravity 任务 | [EasyFleet Agent](docs/easyfleet-agent.md) |
 | 理解当前调度链路和独立执行端规划 | [执行架构](docs/execution-architecture.md) |
 | 打 tag、CI 自动发版、`.deb` 与 macOS 公证 `.dmg` | [版本与发布](docs/RELEASING.md) · [更新记录](CHANGELOG.md) |
 | 设计原则与交互约束 | [DESIGN.md](DESIGN.md) · [PRODUCT.md](PRODUCT.md) |

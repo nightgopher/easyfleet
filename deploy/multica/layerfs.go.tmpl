@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 )
@@ -21,10 +23,44 @@ func fleetLayerCapabilities(base []string) []string {
 		base = append(base, "easyfleet-layerfs-scoped-v1")
 		for _, id := range slices.Sorted(maps.Keys(c.Projects)) {
 			sum := sha256.Sum256([]byte(id))
-			base = append(base, fmt.Sprintf("ef-lfs-%x", sum[:12]))
+			tag := fmt.Sprintf("ef-lfs-%x", sum[:12])
+			base = append(base, tag)
+			for _, provider := range []string{"pi", "antigravity"} {
+				if _, err := fleetParallelHome(c, id, provider); err == nil {
+					base = append(base, tag+"-"+provider)
+				}
+			}
 		}
 	}
 	return base
+}
+
+func fleetParallelEnabled(c fleetLayerConfig, id, provider string) bool {
+	binding, ok := c.Projects[id]
+	return ok && (provider == "codex" || ((provider == "pi" || provider == "antigravity") && binding.ParallelHomes[provider] != ""))
+}
+
+// Check the device configuration again when claiming a task. A stale browser
+// capability must never authorize a provider or a profile directory.
+func fleetParallelHome(c fleetLayerConfig, id, provider string) (string, error) {
+	if !fleetParallelEnabled(c, id, provider) {
+		return "", errors.New("该项目未启用此工具的 LayerFS 并行执行")
+	}
+	if provider == "codex" {
+		return "", nil
+	}
+	home := c.Projects[id].ParallelHomes[provider]
+	real, err := filepath.EvalSymlinks(home)
+	fi, statErr := os.Stat(home)
+	if err != nil || real != home || !filepath.IsAbs(home) || statErr != nil || !fi.IsDir() || fi.Mode().Perm()&0077 != 0 || fleetLayerOverlaps(c.Root, home) {
+		return "", errors.New("LayerFS 工具目录必须是独立的私有目录")
+	}
+	for _, binding := range c.Projects {
+		if fleetLayerOverlaps(binding.Path, home) {
+			return "", errors.New("LayerFS 工具目录与项目重叠")
+		}
+	}
+	return home, nil
 }
 
 func fleetLayerRequest(text string) bool {
@@ -33,14 +69,33 @@ func fleetLayerRequest(text string) bool {
 }
 
 func fleetLayerPlan(task Task, provider string, custom bool, a *localDirectoryAssignment) (*fleetLayerWorkspace, error) {
+	return fleetParallelPlan(task, provider, custom, a, false)
+}
+
+func fleetParallelPlan(task Task, provider string, custom bool, a *localDirectoryAssignment, read bool) (*fleetLayerWorkspace, error) {
 	text := fleetRequest(task)
+	if read {
+		if !task.fleetReadOnly || task.fleetLayer || !strings.HasPrefix(text, "/ask ") || provider == "codex" {
+			return nil, errors.New("只读执行方式无效")
+		}
+	} else if !task.fleetLayer || task.fleetReadOnly {
+		return nil, errors.New("LayerFS 执行方式无效")
+	}
 	if text == "" || task.WorkspaceSlug != "easyfleet" || task.ChatSessionID == "" || task.IssueID != "" || task.ProjectID == "" || task.WorkspaceID == "" || task.AgentID == "" ||
-		provider != "codex" || custom || a == nil || a.ValidateExecutionMode() != nil || !task.fleetLayer || (fleetLayerRequest(text) && len(strings.Fields(text)) < 2) {
-		return nil, errors.New("LayerFS 需要已绑定本机目录的项目、内置 Codex 和明确的对话任务")
+		custom || a == nil || a.ValidateExecutionMode() != nil || (fleetLayerRequest(text) && len(strings.Fields(text)) < 2) {
+		return nil, errors.New("LayerFS 需要已绑定本机目录的项目、已启用的内置工具和明确的对话任务")
 	}
 	c, err := fleetLayerConfigFromEnv()
 	if err != nil {
 		return nil, err
 	}
-	return fleetLayerBind(c, task.ProjectID, a.RealPath, []string{task.WorkspaceID, task.ProjectID, task.AgentID, task.ChatSessionID})
+	home, err := fleetParallelHome(c, task.ProjectID, provider)
+	if err != nil {
+		return nil, err
+	}
+	identity := []string{task.WorkspaceID, task.ProjectID, task.AgentID, task.ChatSessionID}
+	if provider != "codex" {
+		identity = append(identity, provider, home)
+	}
+	return fleetLayerBind(c, task.ProjectID, a.RealPath, identity)
 }

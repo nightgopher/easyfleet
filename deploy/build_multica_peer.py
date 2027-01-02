@@ -176,11 +176,19 @@ func fleetAntigravitySupplementHookCommand(task Task, env *execenv.Environment) 
          'reason=d.fleetWaitReason(task,holder,reason)\n taskLog.Info("local_directory: worktree snapshot waiting for holder",'),
         ('localAssignment, _ := localDirectoryAssignmentForTask(task, d.cfg.DaemonID)', '''localAssignment, _ := localDirectoryAssignmentForTask(task, d.cfg.DaemonID)
         var layer *fleetLayerWorkspace
+        var layerHome,readSource,expectedDir string
         layerClean := false
         if task.fleetLayer {
             var planErr error
             layer,planErr=fleetLayerPlan(task,provider,usesCustomProfileCommand,localAssignment)
             if planErr!=nil{return TaskResult{},planErr}
+            layerHome=layer.config.Projects[task.ProjectID].ParallelHomes[provider]
+            taskCtx.ProjectResources=nil
+        } else if task.fleetReadOnly && provider!="codex" {
+            plan,planErr:=fleetParallelPlan(task,provider,usesCustomProfileCommand,localAssignment,true)
+            if planErr!=nil{return TaskResult{},planErr}
+            layerHome=plan.config.Projects[task.ProjectID].ParallelHomes[provider]
+            readSource=localAssignment.RealPath
             taskCtx.ProjectResources=nil
         }'''),
         ('if cleanupErr != nil && env.LocalWorktree != nil {', '''layerClean = cleanupErr == nil
@@ -201,16 +209,18 @@ func fleetAntigravitySupplementHookCommand(task Task, env *execenv.Environment) 
                 }
                 taskResult.Comment += fmt.Sprintf("\\n\\nLayerFS 分支 %s · 检查点 %s（未发布） · %s · 本轮变更 %d 项",layer.branch,checkpoint,layer.backend,layer.changedPaths)
             }()
+            expectedDir=layer.path
             prepParams.LocalWorkDir=layer.path
         } else if task.fleetReadOnly {
           dir,cleanup,readErr:=fleetReadDir()
           if readErr!=nil{return TaskResult{},readErr}
           defer cleanup()
+          expectedDir=dir
           prepParams.LocalWorkDir=dir
         } else {prepParams.LocalWorkDir=localAssignment.AbsPath}'''),
         ('if supplementSupported {\n\t\ttaskCapabilities', 'if supplementSupported && !task.fleetReadOnly {\n\t\ttaskCapabilities'),
         ('stopPrepareLease := d.startTaskPrepareLeaseExtender(prepareCtx, task, taskLog)', '''if strings.HasPrefix(fleetRequest(task),"/ask ") && (!task.fleetReadOnly || usesCustomProfileCommand) {
-          return TaskResult{},fmt.Errorf("只读提问需要内置 Codex")
+          return TaskResult{},fmt.Errorf("只读提问需要已启用此能力的内置工具")
         }
         if task.fleetReadOnly && usesCustomProfileCommand {return TaskResult{},fmt.Errorf("自定义命令无法保证只读执行")}
         stopPrepareLease := d.startTaskPrepareLeaseExtender(prepareCtx, task, taskLog)'''),
@@ -227,11 +237,11 @@ func fleetAntigravitySupplementHookCommand(task Task, env *execenv.Environment) 
         fleetImages, imageErr := d.client.fleetImages(ctx, &task, imageProvider, taskTempDir)
         if imageErr!=nil {return TaskResult{},imageErr}
         '''+start),
-        (opts,'prompt += fleetRecovery(ctx,task,agentEnv)+fleetBrief(task,localAssignment)+fleetAntigravityImagesPrompt(provider,fleetImages)\n fleetTurnStart := time.Now()\n'+opts+'\nFleetImages: fleetImages, FleetReadOnly: task.fleetReadOnly, FleetLayer: task.fleetLayer,'),
+        (opts,'prompt += fleetRecovery(ctx,task,agentEnv)+fleetBrief(task,localAssignment)+fleetAntigravityImagesPrompt(provider,fleetImages)\n fleetTurnStart := time.Now()\n'+opts+'\nFleetImages: fleetImages, FleetReadOnly: task.fleetReadOnly, FleetLayer: task.fleetLayer, FleetLayerHome: layerHome, FleetReadSource: readSource, FleetExpectedDir: expectedDir,'),
     ])
     agent=server/'pkg/agent'
     field='type ExecOptions struct {'
-    patch('agent.go',[(field,field+'\n FleetImages []string\n FleetReadOnly bool\n FleetLayer bool')],agent)
+    patch('agent.go',[(field,field+'\n FleetImages []string\n FleetReadOnly bool\n FleetLayer bool\n FleetLayerHome string\n FleetReadSource string\n FleetExpectedDir string')],agent)
     marker='turnParams := map[string]any{'
     turn='codexTurnInput(turnPrompt, opts.ResumeExpected, resumed, opts.ResumeContinuityNotice)'
     patch('codex.go',[
@@ -249,7 +259,48 @@ func fleetAntigravitySupplementHookCommand(task Task, env *execenv.Environment) 
     patch('claude.go',[('writeClaudeInput(proc.inputWriter, turn.commandUUID, blocks...)',
         'fleetClaudeInput(proc.inputWriter, turn.commandUUID, opts.FleetImages, blocks...)')],agent)
     rpc='rpcMode := label == "pi" && opts.EnableTaskSupplement'
+    overlay('fleet_writes.go',(shared.parent/'agent/writes.go').read_text())
+    replacements[str(agent/'fleet_writes.go')]=replacements.pop(str(source/'fleet_writes.go'))
+    patch('antigravity.go',[
+        ('if opts.Model != "" {\n\t\targs = append(args, "--model", opts.Model)', '''if opts.FleetLayer || opts.FleetReadOnly {
+            mode:="accept-edits"
+            if opts.FleetReadOnly {mode="plan"}
+            args=[]string{"-p",prompt,"--no-server","--sandbox","--mode",mode,"--disable-slash-commands","--output-format","stream-json"}
+        }
+        if opts.Model != "" {
+            args = append(args, "--model", opts.Model)'''),
+        ('args = append(args, filterCustomArgs(opts.ExtraArgs, antigravityBlockedArgs, logger)...)',
+         'if opts.FleetReadOnly {return append(args,"--add-dir",opts.FleetReadSource)}\n if opts.FleetLayer {return args}\n args = append(args, filterCustomArgs(opts.ExtraArgs, antigravityBlockedArgs, logger)...)'),
+        ('cmd.Env = buildEnv(b.cfg.Env)', '''cmd.Env = buildEnv(b.cfg.Env)
+        if opts.FleetLayer || opts.FleetReadOnly {
+            if opts.FleetReadOnly {cmd.Env=[]string{"PATH="+os.Getenv("PATH"),"LANG=en_US.UTF-8"}}
+            if err:=fleetCheckWrites(cmd,opts.FleetExpectedDir,"antigravity",opts.FleetLayerHome,logPath);err!=nil{
+                cancel()
+                _=os.Remove(logPath)
+                return nil,err
+            }
+        }'''),
+    ],agent)
     patch('pi.go',[
+        ('args = buildPiArgs(sessionPath, opts, b.cfg.Logger)', '''if opts.FleetReadOnly {
+                opts.PiSkillPaths=nil
+                opts.piMcpExtensionPath=""
+                opts.CustomArgs=nil
+                opts.ExtraArgs=nil
+            }
+            args = buildPiArgs(sessionPath, opts, b.cfg.Logger)
+            if opts.FleetReadOnly {args=append(args,"--tools","read,grep,find,ls")}
+            if opts.FleetLayer || opts.FleetReadOnly {args=append(args,"--no-approve","--no-extensions","--no-skills","--no-prompt-templates","--no-themes","--offline")}'''),
+        ('stdout, err := cmd.StdoutPipe()', '''if opts.FleetLayer || opts.FleetReadOnly {
+            if opts.FleetReadOnly {cmd.Env=[]string{"PATH="+os.Getenv("PATH"),"LANG=en_US.UTF-8"}}
+            if err:=fleetCheckWrites(cmd,opts.FleetExpectedDir,"pi",opts.FleetLayerHome,sessionPath);err!=nil{
+                releaseSession()
+                cancelProcess()
+                cancel()
+                return nil,err
+            }
+        }
+        stdout, err := cmd.StdoutPipe()'''),
         ('cmd.Env = buildEnv(b.cfg.Env)', 'cmd.Env = buildEnv(b.cfg.Env)\nif label=="pi" && len(opts.FleetImages)>0 {cmd.Env=fleetPiEnv(cmd.Env)}'),
         (rpc,'if label=="pi" && len(opts.FleetImages)>0 { opts.EnableTaskSupplement=true }\n'+rpc),
         ('err = supplements.write(processCtx, map[string]string{"id": "initial-prompt", "type": "prompt", "message": prompt})',
@@ -261,7 +312,7 @@ func fleetAntigravitySupplementHookCommand(task Task, env *execenv.Environment) 
         subprocess.run(args,cwd=server,check=True)
     run('go','test','-overlay',manifest,'-run','TestFleet|Test.*LocalDirectoryLock|TestLocalPathLocker|TestIssueTasksStillSerialise|Test.*APITransport','./internal/daemon','./internal/cli','./pkg/agent')
     # The idle reload watcher compares main.version, not the commit or file hash.
-    flags = '-s -w -X main.version=0.15.1+fleet.layerfs.3 -X main.commit='+revision[:9]+'-fleet -X main.buildCommit='+revision
+    flags = '-s -w -X main.version=0.15.1+fleet.layerfs.4 -X main.commit='+revision[:9]+'-fleet -X main.buildCommit='+revision
     import os
     env=dict(os.environ)
     if env.get('FLEET_TARGET_LINUX')=='1':env.update(GOOS='linux',GOARCH='amd64',CGO_ENABLED='0')
