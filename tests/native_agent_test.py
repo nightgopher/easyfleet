@@ -6,6 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import threading
+import time
 import unittest
 import uuid
 
@@ -109,7 +110,7 @@ class NativeAgentTest(unittest.TestCase):
         self.parallel("antigravity")
 
     def parallel(self, provider):
-        with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Responses) as stub:
+        with tempfile.TemporaryDirectory(dir="/tmp" if os.getenv("FLEET_TEST_SERVER_BIN") else None) as tmp, ThreadingHTTPServer(("127.0.0.1", 0), Responses) as stub:
             stub.barrier = threading.Barrier(2)
             stub.history = []
             worker = threading.Thread(target=stub.serve_forever)
@@ -171,21 +172,68 @@ request_max_retries=0
         call("project", "init", project, str(seed))
         base = call("branch", "get", project, "main")["commit"]
 
+        env = dict(HOME=str(root), PATH=os.environ["PATH"], FLEET_LAYERFS_CONFIG=str(config))
+        command = [agent, *args, "-project", "p", "-timeout", "60s"]
+        server = os.getenv("FLEET_TEST_SERVER_BIN")
+        state = root / "state"
+
+        def queued(jobs):
+            # Start a fresh controller each batch, keeping the same queue and Store.
+            controller = [server, "-dir", state]
+            grants = root / "routes.json"
+            grants.write_text(json.dumps({"mac": {"slots": 2, "projects": {"p": [provider]}}}))
+
+            def control(action, *params, body=None):
+                return json.loads(subprocess.check_output([*controller, action, *params], env=env, cwd=root,
+                                                          input=json.dumps(body).encode()))
+
+            svc = subprocess.Popen([*controller, "-config", grants, "serve"], cwd=root, env=env)
+            try:
+                until = time.monotonic() + 20
+                while not (state / "device-mac.sock").exists() or not (state / "control.sock").exists():
+                    self.assertIsNone(svc.poll())
+                    self.assertLess(time.monotonic(), until)
+                    time.sleep(0.05)
+                for session, prompt in jobs.items():
+                    task = dict(id=prompt, project="p", provider=provider, session=session, prompt=prompt)
+                    for _ in range(2):
+                        self.assertEqual(control("submit", body=task)["status"], "queued")
+                workers = []
+                try:
+                    for _ in jobs:
+                        workers.append(subprocess.Popen([*command, "-once", "-queue", state / "device-mac.sock"],
+                                                        env=env, cwd=root))
+                finally:
+                    codes = [w.wait() for w in workers]
+                self.assertEqual(codes, [0] * len(jobs))
+                events = []
+                for prompt in jobs.values():
+                    log = control("events", prompt)
+                    self.assertEqual([e["type"] for e in log[:2]], ["queued", "running"])
+                    self.assertEqual(control("tasks", prompt)[0]["checkpoint"], log[-1]["checkpoint"])
+                    events.extend(log[2:])
+                return events
+            finally:
+                if svc.poll() is None:
+                    svc.terminate()
+                svc.wait()
+
         def run(**jobs):
-            proc = subprocess.run([agent, *args, "-project", "p", "-timeout", "35s"],
-                                  input=json.dumps([dict(session=k, prompt=v) for k, v in jobs.items()]),
-                                  cwd=root, text=True, capture_output=True, env=dict(
-                                      HOME=str(root), PATH=os.environ["PATH"], FLEET_LAYERFS_CONFIG=str(config)))
+            if server:
+                all_events = queued(jobs)
+            else:
+                proc = subprocess.run(command, input=json.dumps([dict(session=k, prompt=v) for k,v in jobs.items()]),
+                                      cwd=root, text=True, capture_output=True, env=env)
+                self.assertEqual(proc.returncode == 0, "PARTIAL" not in jobs.values(), proc.stderr + proc.stdout[-1600:])
+                all_events = [json.loads(line) for line in proc.stdout.splitlines()]
             if "PARTIAL" in jobs.values():
-                self.assertNotEqual(proc.returncode, 0)
-                event = json.loads(proc.stdout.splitlines()[-1])
+                event = all_events[-1]
                 self.assertEqual(event["type"], "failed")
                 self.assertEqual(event["changes"], 1)
                 return event
-            self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout[-1600:])
             result = {}
             for session, prompt in jobs.items():
-                events = [e for e in map(json.loads, proc.stdout.splitlines()) if e["session"] == session]
+                events = [e for e in all_events if e["session"] == session]
                 self.assertEqual(events[-1]["type"], "completed")
                 self.assertTrue(all(e["provider"] == provider for e in events))
                 self.assertEqual(events[-1]["changes"], 1)

@@ -42,14 +42,26 @@ type Runner struct {
 	Timeout                                        time.Duration
 }
 
-// Run validates the complete batch before forking anything. Only the device
-// owner chooses the executable, model, project, timeout and private agent home.
 func (r Runner) Run(ctx context.Context, jobs []Job, output io.Writer) error {
-	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
-		return errors.New("requires macOS or Linux")
+	enc := json.NewEncoder(output)
+	return r.RunEvents(ctx, jobs, func(e Event) error { return enc.Encode(e) })
+}
+
+// Check validates a worker binding before accepting tasks, without opening a branch.
+func (r Runner) Check() error {
+	_, err := r.plan([]Job{{Session: "check", Prompt: "check"}})
+	return err
+}
+
+func (r *Runner) plan(jobs []Job) ([]*layerfs.Workspace, error) {
+	if len(jobs) < 1 || len(jobs) > 4 {
+		return nil, errors.New("expected 1 to 4 tasks")
 	}
-	if len(jobs) < 1 || len(jobs) > 4 || r.Timeout <= 0 {
-		return errors.New("expected 1 to 4 tasks and a positive timeout")
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		return nil, errors.New("requires macOS or Linux")
+	}
+	if r.Timeout <= 0 {
+		return nil, errors.New("expected a positive timeout")
 	}
 	if r.Provider == "" {
 		r.Provider = "codex"
@@ -57,42 +69,51 @@ func (r Runner) Run(ctx context.Context, jobs []Job, output io.Writer) error {
 	commands := map[string]*string{"codex": &r.Codex, "pi": &r.Pi, "antigravity": &r.Agy}
 	command, ok := commands[r.Provider]
 	if !ok {
-		return errors.New("unsupported provider")
+		return nil, errors.New("unsupported provider")
 	}
 	binary, err := exec.LookPath(*command)
 	if err != nil || !filepath.IsAbs(binary) {
-		return errors.New(r.Provider + " executable unavailable")
+		return nil, errors.New(r.Provider + " executable unavailable")
 	}
 	*command = binary
 	if !filepath.IsAbs(r.Home) {
-		return errors.New("specify an absolute -home")
+		return nil, errors.New("specify an absolute -home")
 	}
 	r.Home, err = filepath.EvalSymlinks(r.Home)
 	if err != nil {
-		return errors.New("agent home unavailable")
+		return nil, errors.New("agent home unavailable")
 	}
 	if fi, e := os.Stat(r.Home); e != nil || !fi.IsDir() || fi.Mode().Perm()&0077 != 0 {
-		return errors.New("use a dedicated private agent directory (0700)")
+		return nil, errors.New("use a dedicated private agent directory (0700)")
 	}
 	device, err := layerfs.Load()
 	if err != nil {
-		return err
+		return nil, err
 	}
 	plans := make([]*layerfs.Workspace, len(jobs))
 	sessions := map[string]bool{}
 	for i, j := range jobs {
 		if sessions[j.Session] || strings.TrimSpace(j.Prompt) == "" || len(j.Prompt) > 65536 {
-			return errors.New("duplicate session, empty prompt or prompt exceeds 64 KiB")
+			return nil, errors.New("duplicate session, empty prompt or prompt exceeds 64 KiB")
 		}
 		sessions[j.Session] = true
 		plans[i], err = device.Plan(r.Project, j.Session, r.Home, r.Provider)
 		if err != nil {
-			return err
+			return nil, err
 		}
+	}
+	return plans, nil
+}
+
+// RunEvents validates the complete batch before forking anything. Only the device
+// owner chooses the executable, model, project, timeout and private agent home.
+func (r Runner) RunEvents(ctx context.Context, jobs []Job, send func(Event) error) error {
+	plans, err := r.plan(jobs)
+	if err != nil {
+		return err
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	enc := json.NewEncoder(output)
 	var mu sync.Mutex
 	var writeErr error
 	var wg sync.WaitGroup
@@ -107,7 +128,7 @@ func (r Runner) Run(ctx context.Context, jobs []Job, output io.Writer) error {
 				mu.Lock()
 				defer mu.Unlock()
 				if writeErr == nil {
-					writeErr = enc.Encode(e)
+					writeErr = send(e)
 					if writeErr != nil {
 						cancel()
 					}

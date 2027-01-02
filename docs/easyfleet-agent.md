@@ -1,6 +1,6 @@
 # 本机 EasyFleet Agent
 
-`easyfleet-agent` 在 macOS 或 Linux 上直接启动 Codex App Server、Pi 或 Antigravity（反重力）。每批选择一种工具，一次接收 1 到 4 个会话，每个会话独占一个 LayerFS 分支。进度写入标准输出，批次结束后进程退出。它不监听端口，也不向 Multica 创建任务。私网工作台仍走[现有调度通道](execution-architecture.md)。
+`easyfleet-agent` 在 macOS 或 Linux 上直接启动 Codex App Server、Pi 或 Antigravity（反重力）。每批选择一种工具，一次接收 1 到 4 个会话，每个会话独占一个 LayerFS 分支。进度写入标准输出，批次结束后进程退出。它不监听端口，也不向 Multica 创建任务。使用 `-queue` 可持续领取[独立调度服务](native-scheduler.md)的任务。私网工作台仍走[现有调度通道](execution-architecture.md)。
 
 ## 先用合成项目试跑
 
@@ -80,4 +80,4 @@ Pi 和 Antigravity 通过 macOS 的 `/usr/bin/sandbox-exec` 或 Linux 的 `/usr/
 - 分支由专用目录、项目绑定、Store 和会话名共同确定，与 Multica 会话分开。首次成功执行后，Agent 在专用目录中保存 `easyfleet-<分支名>.thread`。恢复失败时先检查原目录中的对话记录。丢失指针会让后续调用在已有分支上开启新对话。
 - 按 Ctrl+C 可取消当前批次。即使失败也可能已保存部分文件，先按[单分支恢复流程](layerfs.md#单分支审查与恢复)核对现场。无法确认进程退出或保存结果时会保留占用目录。不要直接删除。
 - 使用终态中的分支和检查点按[试合并说明](layerfs.md#多分支试合并)审查。Agent 不自动发布、写回原目录或提交 Git。停用时等任务收尾，保留专用目录和 Store 即可。
-- 仅运行可信项目和任务。Agent 请求 Codex 限制命令写入工作目录、关闭命令网络并拒绝额外审批。文件读取、外部工具和模型调用需要单独评估。不要把命令直接暴露给网页或多租户服务。跨设备调度、持久队列和事件重放见[迁移计划](execution-architecture.md#独立执行端迁移计划)。
+- 仅运行可信项目和任务。Agent 请求 Codex 限制命令写入工作目录、关闭命令网络并拒绝额外审批。文件读取、外部工具和模型调用需要单独评估。不要把命令直接暴露给网页或多租户服务。持久队列和事件补读见[独立调度指南](native-scheduler.md)。

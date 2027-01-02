@@ -124,6 +124,9 @@ func handler(mc, fleet, static http.Handler) http.Handler {
 			return
 		case strings.HasPrefix(path, "/dispatch/"):
 			sub := strings.TrimPrefix(path, "/dispatch")
+			if post && stopLegacyDispatch(w, r, mc, sub) {
+				return
+			}
 			if (get && reads.MatchString(sub)) || (post && writes.MatchString(sub)) {
 				mc.ServeHTTP(w, r)
 				return

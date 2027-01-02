@@ -8,7 +8,7 @@ EasyFleet 使用 GitHub Actions（[release.yml](../.github/workflows/release.yml
 
 - **macOS Universal `.dmg`**（`EasyFleet_<ver>_universal.dmg`）：通过 `lipo` 合并 `arm64` + `amd64`，使用 Apple Developer ID 签名（Hardened Runtime + Timestamp）并完成 `notarytool` 公证与 `stapler` 装订。
 - **Linux `.deb`**（`easyfleet_<ver>_{amd64,arm64}.deb`）：由 [deploy/build_deb.sh](../deploy/build_deb.sh) 构建，包含 `/usr/local/bin/easyfleet`、`/usr/local/bin/easyfleet-workbench`、`bridge.js`、systemd 单元与环境示例。
-- **跨平台压缩包**（`easyfleet_<ver>_{darwin,linux}_{arm64,amd64}.tar.gz`）：单二进制内嵌静态资源。
+- **跨平台压缩包**（`easyfleet_<ver>_{darwin,linux}_{arm64,amd64}.tar.gz`）：包含监控端、旧工作台网关、独立服务 `easyfleet-server` 和执行器 `easyfleet-agent`。独立服务内嵌本机工作台，使用方法见[独立调度指南](native-scheduler.md)。
 - **一键安装脚本**（`install.sh`）：同时通过 `https://dl.hwj123hwj.asia/dl/easyfleet/install.sh` 分发。
 
 ## 所需 GitHub Secrets（macOS 签名与公证）

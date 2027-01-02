@@ -333,6 +333,9 @@ func production(mc http.Handler) http.Handler {
 				if attachmentRequest(w, r, mc, post) {
 					return
 				}
+				if post && stopLegacyDispatch(w, r, mc, sub) {
+					return
+				}
 				if post && chatPost.MatchString(sub) {
 					forwardChat(w, r, mc, strings.TrimSuffix(strings.TrimPrefix(sub, "/chat/sessions/"), "/messages"), "infrastructure.json")
 					return

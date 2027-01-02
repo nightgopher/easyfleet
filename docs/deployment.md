@@ -2,6 +2,8 @@
 
 2026-12-14 · Mini 上的正式工作台
 
+[独立任务调度](native-scheduler.md)可在本机运行。切换项目时可在旧网关设置 `FLEET_NATIVE_PROJECTS` 停收指定项目新会话和消息。
+
 ## 服务边界
 
 - 原 easyfleet 服务继续处理监控和巡检。新 easyfleet-workbench 用户服务从 Unix 套接字提供网页和调度桥接。浏览器通过同一私网中的 Multica 域名登录，工作区标识为 `easyfleet`。两个域名均需能直连。

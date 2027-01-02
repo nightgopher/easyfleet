@@ -67,6 +67,10 @@ jobs:
             CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" \
               go build -trimpath -ldflags="-s -w -X main.version=${TAG}" \
               -o "$STAGE/easyfleet-workbench" ./cmd/preview
+            CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" \
+              go build -trimpath -ldflags="-s -w" -o "$STAGE/" ./cmd/easyfleet-server ./cmd/easyfleet-agent
+            mkdir -p "$STAGE/docs"
+            cp docs/{native-scheduler,easyfleet-agent,layerfs,execution-architecture}.md "$STAGE/docs/"
             cp README.md "$STAGE/"
             tar -C dist -czf "dist/easyfleet_${VERSION}_${GOOS}_${GOARCH}.tar.gz" \
               "easyfleet_${VERSION}_${GOOS}_${GOARCH}"

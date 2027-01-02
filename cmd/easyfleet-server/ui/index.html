@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>EasyFleet · 任务调度</title><link rel="stylesheet" href="/app.css"><script defer src="/app.js"></script></head>
+<body>
+<header><div class="wrap"><strong><svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#166c59"/><path d="M8 10h17l-4 4H8zm0 7h12l-4 4H8z" fill="white"/></svg>EasyFleet</strong><span>独立调度</span><small id="connection" role="status">正在连接</small></div></header>
+<main class="wrap">
+<div class="top"><h1>任务工作台</h1><button id="new">＋ 新任务</button></div>
+<p id="warning" role="alert" hidden></p>
+<div class="layout">
+<aside><div class="row"><h2>最近任务</h2><span id="count"></span></div>
+<select id="filter" aria-label="筛选任务"><option value="">全部状态</option><option value="running">执行中</option><option value="queued">排队中</option><option value="uncertain">待核对</option><option value="completed">已完成</option><option value="failed">失败</option><option value="cancelled">已取消</option></select>
+<div id="tasks"></div></aside>
+<section>
+<form id="form">
+<h2 id="title">新任务</h2>
+<div class="fields">
+<label>项目<select id="project" required></select></label>
+<label>工具<select id="provider" required></select></label>
+<label>会话<input id="session" required maxlength="128" pattern="[a-zA-Z0-9][a-zA-Z0-9_.\-]*" autocomplete="off"></label>
+</div>
+<small id="route"></small>
+<label>任务要求<textarea id="prompt" rows="7" required placeholder="描述需要完成的工作和验收条件"></textarea></label>
+<div class="row"><small>同一会话按顺序执行。新会话使用独立分支。</small><button id="submit">加入队列</button></div>
+</form>
+<article id="detail" hidden>
+<div class="row"><h2 id="heading"></h2><span id="status"></span></div>
+<small id="meta"></small><pre id="request"></pre>
+<div class="row"><h3>执行记录</h3><div><button class="quiet" id="cancel">取消任务</button> <button id="again">继续会话</button></div></div>
+<p id="uncertain" hidden>设备失联，任务可能仍在运行。请先核对分支和进程，系统不会自动重跑。</p>
+<div id="events"></div><pre id="saved" hidden></pre>
+</article>
+</section></div>
+</main></body></html>

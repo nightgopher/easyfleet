@@ -16,6 +16,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/nightgopher/easyfleet/internal/agent"
+	"github.com/nightgopher/easyfleet/internal/queue"
+	"path/filepath"
 )
 
 func readJobs(input io.Reader) ([]agent.Job, error) {
@@ -35,6 +37,9 @@ func readJobs(input io.Reader) ([]agent.Job, error) {
 
 func run() error {
 	var r agent.Runner
+	socket := flag.String("queue", "", "dedicated EasyFleet device socket")
+	slots := flag.Int("slots", 1, "queue worker concurrency (1-4)")
+	once := flag.Bool("once", false, "claim at most one task, then exit")
 	flag.StringVar(&r.Project, "project", "", "project ID in FLEET_LAYERFS_CONFIG")
 	flag.StringVar(&r.Provider, "provider", "codex", "codex, pi or antigravity")
 	flag.StringVar(&r.Home, "home", "", "dedicated private provider directory")
@@ -47,6 +52,7 @@ func run() error {
 	flag.DurationVar(&r.Timeout, "timeout", 30*time.Minute, "time limit per task, excluding checkpoint cleanup")
 	flag.Usage = func() {
 		fmt.Fprintln(os.Stderr, `Usage: easyfleet-agent -project ID -home DIR [-provider NAME] < jobs.json
+       easyfleet-agent -project ID -home DIR -provider NAME -queue SOCKET [-slots N]
 stdin: [{"session":"ui","prompt":"..."}] (1-4 independent sessions)
 stdout: one JSON event per line`)
 		flag.PrintDefaults()
@@ -62,12 +68,24 @@ stdout: one JSON event per line`)
 		flag.Usage()
 		return errors.New("invalid arguments")
 	}
-	jobs, err := readJobs(os.Stdin)
-	if err != nil {
-		return err
+	var jobs []agent.Job
+	if *socket == "" {
+		if *once || *slots != 1 {
+			return errors.New("-once and -slots require -queue")
+		}
+		var err error
+		jobs, err = readJobs(os.Stdin)
+		if err != nil {
+			return err
+		}
+	} else if !filepath.IsAbs(*socket) || r.Timeout <= 0 {
+		return errors.New("use an absolute queue socket and positive timeout")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if *socket != "" {
+		return queue.NewClient(*socket).RunWorker(ctx, r, *slots, *once)
+	}
 	return r.Run(ctx, jobs, os.Stdout)
 }
 
