@@ -24,19 +24,18 @@ var conflict = errors.New("request conflicts with stored state")
 var missing = errors.New("task not found")
 
 func (r routes) valid() bool {
-	if len(r) == 0 {
+	// An explicit empty table starts in standby with no worker access.
+	if r == nil {
 		return false
 	}
-	seen := map[string]bool{}
 	for id, d := range r {
 		if !nameRE.MatchString(id) || len(id) > 36 || d.Slots < 1 || d.Slots > 4 || len(d.Projects) == 0 {
 			return false
 		}
 		for p, tools := range d.Projects {
-			if !nameRE.MatchString(p) || seen[p] || len(tools) == 0 {
+			if !nameRE.MatchString(p) || len(tools) == 0 {
 				return false
 			}
-			seen[p] = true
 			for _, t := range tools {
 				if t != "codex" && t != "pi" && t != "antigravity" {
 					return false
@@ -47,13 +46,46 @@ func (r routes) valid() bool {
 	return true
 }
 
-func (r routes) owner(p, tool string) string {
-	for id, d := range r {
-		if slices.Contains(d.Projects[p], tool) {
-			return id
+func (r routes) allows(device, project, provider string) bool {
+	return device != "" && slices.Contains(r[device].Projects[project], provider)
+}
+
+// An existing workbench chat pins the device selected by its private preset.
+// Older CLI clients may omit the device only when the target is unambiguous.
+func (s *store) bind(tx *sql.Tx, j *queue.Submission) error {
+	if strings.HasPrefix(j.Session, "efc-") || strings.HasPrefix(j.ID, "eft-") {
+		var c queue.Chat
+		err := tx.QueryRow("SELECT project,device,provider,model FROM chat WHERE id=?", j.Session).Scan(&c.Project, &c.Device, &c.Provider, &c.Model)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if err != nil || !strings.HasPrefix(j.ID, "eft-") || c.Project != j.Project || c.Provider != j.Provider || !s.bound(c) || (j.Device != "" && j.Device != c.Device) {
+			return denied
+		}
+		j.Device = c.Device
+	} else if j.Device == "" {
+		for id := range s.routes {
+			if !s.routes.allows(id, j.Project, j.Provider) {
+				continue
+			}
+			if j.Device != "" {
+				return conflict
+			}
+			j.Device = id
+		}
+		// A grant change must not silently move a continuation to another host.
+		var other bool
+		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM task WHERE project=? AND provider=? AND session=? AND device<>?)", j.Project, j.Provider, j.Session, j.Device).Scan(&other); err != nil {
+			return err
+		}
+		if other {
+			return conflict
 		}
 	}
-	return ""
+	if !s.routes.allows(j.Device, j.Project, j.Provider) {
+		return denied
+	}
+	return nil
 }
 
 type store struct {
@@ -91,7 +123,7 @@ CREATE INDEX IF NOT EXISTS replay ON event(id,cursor);
 
 func openStore(path string, r routes) (*store, error) {
 	if !r.valid() {
-		return nil, errors.New("invalid routes or ambiguous project owner")
+		return nil, errors.New("invalid device routes")
 	}
 	db, err := sql.Open("sqlite", path)
 	if err != nil {
@@ -138,17 +170,9 @@ func (s *store) submit(j queue.Submission) (out queue.Task, err error) {
 	if !nameRE.MatchString(j.ID) || !nameRE.MatchString(j.Session) || strings.TrimSpace(j.Prompt) == "" || len(j.Prompt) > 65536 {
 		return out, invalid
 	}
-	device := s.routes.owner(j.Project, j.Provider)
-	if device == "" {
-		return out, denied
-	}
 	err = s.update(func(tx *sql.Tx) error {
-		if strings.HasPrefix(j.Session, "efc-") || strings.HasPrefix(j.ID, "eft-") {
-			var c queue.Chat
-			if !strings.HasPrefix(j.ID, "eft-") || tx.QueryRow("SELECT project,device,provider,model FROM chat WHERE id=?", j.Session).Scan(&c.Project, &c.Device, &c.Provider, &c.Model) != nil ||
-				c.Project != j.Project || c.Provider != j.Provider || !s.bound(c) {
-				return denied
-			}
+		if e := s.bind(tx, &j); e != nil {
+			return e
 		}
 		t, e := scan(tx.QueryRow("SELECT "+fields+" FROM task WHERE id=?", j.ID))
 		if e == nil {
@@ -162,8 +186,8 @@ func (s *store) submit(j queue.Submission) (out queue.Task, err error) {
 			return e
 		}
 		now := s.now()
-		out = queue.Task{Submission: j, Device: device, Status: "queued", Created: now, Updated: now}
-		_, e = tx.Exec("INSERT INTO task(id,project,provider,session,prompt,device,status,created,updated) VALUES(?,?,?,?,?,?,'queued',?,?)", j.ID, j.Project, j.Provider, j.Session, j.Prompt, device, now, now)
+		out = queue.Task{Submission: j, Status: "queued", Created: now, Updated: now}
+		_, e = tx.Exec("INSERT INTO task(id,project,provider,session,prompt,device,status,created,updated) VALUES(?,?,?,?,?,?,'queued',?,?)", j.ID, j.Project, j.Provider, j.Session, j.Prompt, j.Device, now, now)
 		if e != nil {
 			return e
 		}
@@ -208,7 +232,7 @@ func (s *store) expire() error {
 }
 
 func (s *store) claim(device string, q queue.Claim) (out queue.Task, err error) {
-	if device == "" || s.routes.owner(q.Project, q.Provider) != device {
+	if !s.routes.allows(device, q.Project, q.Provider) {
 		return out, denied
 	}
 	if model, ok := s.routes[device].Models[q.Provider]; ok && model != q.Model {
@@ -239,7 +263,7 @@ func (s *store) claim(device string, q queue.Claim) (out queue.Task, err error) 
 		model, configured := s.routes[device].Models[q.Provider]
 		next, e := scan(tx.QueryRow("SELECT "+fields+` FROM task t WHERE device=? AND project=? AND provider=? AND status='queued'
         AND (substr(t.session,1,4)!='efc-' OR (? AND EXISTS (SELECT 1 FROM chat c WHERE c.id=t.session AND c.model=? AND c.device=t.device AND c.project=t.project AND c.provider=t.provider)))
-        AND NOT EXISTS (SELECT 1 FROM task a WHERE a.project=t.project AND a.provider=t.provider AND a.session=t.session
+        AND NOT EXISTS (SELECT 1 FROM task a WHERE a.device=t.device AND a.project=t.project AND a.provider=t.provider AND a.session=t.session
         AND a.n<t.n AND a.status IN ('queued','running','cancelling','uncertain')) ORDER BY n LIMIT 1`, device, q.Project, q.Provider, configured, model))
 		if e == sql.ErrNoRows {
 			return nil

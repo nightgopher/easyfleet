@@ -10,7 +10,7 @@ const state=root+'/state',socket=root+'/wb.sock',device=state+'/device-mac.sock'
 const env={HOME:root,PATH:process.env.PATH,FLEET_NATIVE_SOCKET:state+'/control.sock',FLEET_NATIVE_PROJECTS:'pr',FLEET_NATIVE_OWNER:'u'}
 const children=[],writes=[]
 const sample='fixture/sample'
-let user='u',model=sample,access='private',inference=0
+let user='u',model=sample,access='private',inference=0,attached=true
 const preset=()=>({id:'ag',model,workspace_id:'w',runtime_id:'rt',permission_mode:'private',owner_id:'u'})
 const runtime={id:'rt',name:'Pi (Mac)',owner_id:'u',workspace_id:'w',daemon_id:'mac',provider:'pi',status:'online'}
 const legacy={id:'old',workspace_id:'w',agent_id:'ag',creator_id:'u',project_id:'pr',status:'active',title:'旧会话'}
@@ -36,7 +36,7 @@ const fixture=http.createServer((req,res)=>{
  const body={'/api/me':{id:user},'/api/projects':{projects:[{id:'pr',title:'演示项目',creator_id:'u',visibility:access,workspace_id:'w'}]},
  '/api/chat/sessions':[legacy],'/api/chat/sessions/old':legacy,'/api/chat/pending-tasks':{tasks:[]},
  '/api/agents':[preset()],'/api/runtimes':[runtime],'/api/workspaces':[{slug:'easyfleet',id:'w'}],
- '/api/projects/pr/resources':{resources:[{resource_type:'local_directory',resource_ref:{daemon_id:'mac',local_path:'/home/demo/Projects/example'}}]}}[route]
+ '/api/projects/pr/resources':{resources:(attached?['mac','mini','alice']:['mini','alice']).map(daemon_id=>({resource_type:'local_directory',resource_ref:{daemon_id,local_path:'/home/demo/Projects/example'}}))}}[route]
  if(!body)res.statusCode=404
  res.setHeader('Content-Type','application/json')
  res.end(JSON.stringify(body||{}))
@@ -104,7 +104,7 @@ async function runPi(){
  try{
   fixture.listen(0,'127.0.0.1')
   await once(fixture,'listening')
-  fs.writeFileSync(root+'/routes.json',JSON.stringify({mac:{slots:2,projects:{pr:['pi']},models:{pi:sample}}}))
+  fs.writeFileSync(root+'/routes.json',JSON.stringify(Object.fromEntries(['mac','mini','alice'].map(id=>[id,{slots:2,projects:{pr:['pi']},models:{pi:sample}}]))))
   const server=await start(process.env.FLEET_TEST_SERVER_BIN,['-dir',state,'-config',root+'/routes.json','serve'],device)
   const gatewayArgs=['-socket',socket,'-multica','http://127.0.0.1:'+fixture.address().port,'-api-origin','https://api.test','-ui-origin','https://preview.test']
   const gateway=await start(process.env.FLEET_TEST_GATEWAY_BIN,gatewayArgs,socket)
@@ -121,6 +121,13 @@ async function runPi(){
   await request(send,{content:'/ask read only'},422)
   user='stranger';await request(send,undefined,403);user='u'
   model='other';await request(send,{content:'no'},409);model=sample
+  runtime.daemon_id='alice'
+  await request(send,{content:'wrong machine'},409)
+  runtime.daemon_id='mac'
+  attached=false
+  await request(send,{content:'detached'},409)
+  await request(create,draft,409)
+  attached=true
   const list=await request(create+'?status=active')
   assert.equal(list.find(c=>c.id==='old').read_only,true)
   const body={content:'第一轮',submission_id:'turn-first'}
@@ -129,6 +136,7 @@ async function runPi(){
   const lease='a'.repeat(48)
   const task=await request('/claim',{lease,project:'pr',provider:'pi',model:sample},200,true)
   assert.equal(task.id,first.task_id)
+  assert.equal(task.device,'mac')
   assert.match(task.prompt,/第一轮/)
   const report=(number,type,extras={})=>request('/report',{id:task.id,lease,number,event:{session:chat.id,provider:'pi',type,...extras}},200,true)
   await report(1,'delta',{text:'看板正在执行'})

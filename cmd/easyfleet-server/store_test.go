@@ -215,3 +215,94 @@ func TestBoundaries(t *testing.T) {
 		}
 	}
 }
+
+func TestMultiDeviceSelection(t *testing.T) {
+	devices := []string{"mini", "alice", "mac"}
+	grants := routes{}
+	for _, id := range devices {
+		grants[id] = queue.Device{Slots: 2, Projects: map[string][]string{"p": {"pi"}}, Models: map[string]string{"pi": "sample"}}
+	}
+	s, err := openStore(":memory:", grants)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.db.Close()
+	if _, err = s.submit(job("ambiguous", "review")); err != conflict {
+		t.Fatal("missing device", err)
+	}
+	j := job("missing", "review")
+	j.Device = "unknown"
+	if _, err = s.submit(j); err != denied {
+		t.Fatal("unknown device", err)
+	}
+	for _, id := range devices {
+		j = job("task-"+id, "review")
+		j.Device = id
+		if out, e := s.submit(j); e != nil || out.Device != id {
+			t.Fatal(out, e)
+		}
+	}
+	j.Device = "alice"
+	if _, e := s.submit(j); e != conflict {
+		t.Fatal("idempotency key moved to another device", e)
+	}
+	j = job("second", "review")
+	j.Device = "mini"
+	if _, e := s.submit(j); e != nil {
+		t.Fatal(e)
+	}
+	for i, id := range devices {
+		q := claim(10 + i)
+		q.Model = "sample"
+		out, e := s.claim(id, q)
+		if e != nil || out.ID != "task-"+id || out.Device != id {
+			t.Fatal(out, e)
+		}
+		if _, e = s.claim(devices[(i+1)%len(devices)], q); e != conflict {
+			t.Fatal("lease moved", e)
+		}
+		next := claim(100 + i)
+		next.Model = "sample"
+		if other, e := s.claim(id, next); e != nil || other.ID != "" {
+			t.Fatal("unexpected claim", other, e)
+		}
+	}
+	c := queue.Chat{ID: "efc-two", Owner: "u", Workspace: "w", Project: "p", Agent: "a", Device: "alice", Provider: "pi", Model: "sample"}
+	if _, e := s.openChat(c); e != nil {
+		t.Fatal(e)
+	}
+	j = job("eft-two", c.ID)
+	j.Device = "mini"
+	if _, e := s.submit(j); e != denied {
+		t.Fatal("explicit device overrode stored chat", e)
+	}
+	j.Device = ""
+	if out, e := s.submit(j); e != nil || out.Device != "alice" {
+		t.Fatal(out, e)
+	}
+	delete(grants, "alice")
+	if _, e := s.submit(job("eft-three", c.ID)); e != denied {
+		t.Fatal("detached device rerouted", e)
+	}
+	delete(grants, "mini")
+	if _, e := s.submit(job("move", "review")); e != conflict {
+		t.Fatal("implicit switch on grant change", e)
+	}
+}
+
+func TestStandbyRoutes(t *testing.T) {
+	if routes(nil).valid() {
+		t.Fatal("null routes")
+	}
+	s, err := openStore(":memory:", routes{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.db.Close()
+	if _, err = s.submit(job("demo", "a")); err != denied {
+		t.Fatal(err)
+	}
+	if _, err = s.claim("mac", claim(1)); err != denied {
+		t.Fatal(err)
+	}
+}

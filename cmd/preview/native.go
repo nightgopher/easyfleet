@@ -154,6 +154,29 @@ func (b nativeBridge) target(r *http.Request, c queue.Chat) (executionTarget, in
 		if c.Device != "" && (t.Daemon != c.Device || t.Provider != c.Provider || preset.Model != c.Model) {
 			return empty, 409
 		}
+		// Recheck the live project resource on send, including after a detach.
+		var data struct {
+			Resources []struct {
+				Kind    string `json:"resource_type"`
+				Project string `json:"project_id"`
+				Ref     struct {
+					Daemon string `json:"daemon_id"`
+					Path   string `json:"local_path"`
+				} `json:"resource_ref"`
+			}
+		}
+		if code := lookup(b.mc, r, "projects/"+url.PathEscape(c.Project)+"/resources", "", &data); code != 200 {
+			return empty, code
+		}
+		matches := 0
+		for _, resource := range data.Resources {
+			if resource.Kind == "local_directory" && resource.Ref.Daemon == t.Daemon && (resource.Project == "" || resource.Project == c.Project) && resource.Ref.Path != "" {
+				matches++
+			}
+		}
+		if matches != 1 {
+			return empty, 409
+		}
 		t.Model = preset.Model
 		return t.executionTarget, 200
 	}
@@ -316,7 +339,7 @@ func (b nativeBridge) send(w http.ResponseWriter, r *http.Request, c queue.Chat)
 		w.WriteHeader(code)
 		return
 	}
-	j := queue.Submission{ID: nativeID("eft-"), Project: c.Project, Provider: c.Provider}
+	j := queue.Submission{ID: nativeID("eft-"), Device: c.Device, Project: c.Project, Provider: c.Provider}
 	if msg.Submission != "" {
 		if !thinkingToken.MatchString(msg.Submission) || strings.ContainsAny(msg.Submission, "_.") {
 			w.WriteHeader(400)

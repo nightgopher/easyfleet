@@ -15,6 +15,7 @@ import (
 )
 
 type Submission struct {
+	Device   string `json:"device,omitempty"`
 	ID       string `json:"id"`
 	Project  string `json:"project"`
 	Provider string `json:"provider"`
@@ -23,7 +24,6 @@ type Submission struct {
 
 type Task struct {
 	Submission
-	Device     string `json:"device"`
 	Status     string `json:"status"`
 	Created    int64  `json:"created"`
 	Updated    int64  `json:"updated"`

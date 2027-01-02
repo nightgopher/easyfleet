@@ -15,12 +15,13 @@
 <h2 id="title">新任务</h2>
 <div class="fields">
 <label>项目<select id="project" required></select></label>
+<label>执行设备<select id="device" required></select></label>
 <label>工具<select id="provider" required></select></label>
 <label>会话<input id="session" required maxlength="128" pattern="[a-zA-Z0-9][a-zA-Z0-9_.\-]*" autocomplete="off"></label>
 </div>
 <small id="route"></small>
 <label>任务要求<textarea id="prompt" rows="7" required placeholder="描述需要完成的工作和验收条件"></textarea></label>
-<div class="row"><small>同一会话按顺序执行。新会话使用独立分支。</small><button id="submit">加入队列</button></div>
+<div class="row"><small>续聊沿用原设备。新会话使用独立分支。</small><button id="submit">加入队列</button></div>
 </form>
 <article id="detail" hidden>
 <div class="row"><h2 id="heading"></h2><span id="status"></span></div>

@@ -32,7 +32,7 @@ async function stop(child){
     for(const args of [['home','init'],['store','create','fleet'],['project','init','fleet/demo',seed]])
       execFileSync(layer,[...args,'--json'],opts)
     fs.writeFileSync(env.FLEET_LAYERFS_CONFIG,JSON.stringify({binary:layer,root:store,mode:'export',projects:{demo:{project:'fleet/demo',path:seed}}}))
-    fs.writeFileSync(root+'/routes.json',JSON.stringify({mac:{slots:1,projects:{demo:['antigravity']}}}))
+    fs.writeFileSync(root+'/routes.json',JSON.stringify({mac:{slots:1,projects:{demo:['antigravity']}},mini:{slots:2,projects:{demo:['codex']}},alice:{slots:1,projects:{demo:['pi','antigravity']}}}))
     fs.writeFileSync(root+'/agy',`#!/bin/sh
 printf partial > file
 echo '{"event":"init","conversation_id":"fixture"}'
@@ -58,6 +58,17 @@ exec /bin/sleep 60
     await page.addInitScript(token=>sessionStorage.setItem('access',token),dest.hash.slice(1))
     await page.goto(dest.origin)
     await page.getByText('● 已连接').waitFor()
+    if(!local){
+      assert.equal(await page.locator('#project option').count(),1)
+      assert.equal(await page.locator('#device option').count(),4)
+      assert(await page.isDisabled('#submit'))
+      await page.selectOption('#device','mini')
+      assert.equal(await page.inputValue('#provider'),'codex')
+      await page.selectOption('#device','alice')
+      assert.equal(await page.locator('#provider option').count(),2)
+      await page.selectOption('#device','mac')
+      assert.equal(await page.inputValue('#provider'),'antigravity')
+    }
     await page.fill('#session','check')
     await page.fill('#prompt','测试分支取消后保存现场')
     await page.click('#submit')
@@ -104,6 +115,11 @@ exec /bin/sleep 60
     await page.locator('#events').getByText('已取消').waitFor()
     await page.click('#again')
     assert.equal(await page.inputValue('#session'),'check')
+    assert.equal(await page.inputValue('#device'),local?'local':'mac')
+    assert(await page.isDisabled('#device'))
+    await page.click('#new')
+    assert(await page.isEnabled('#device'))
+    if(!local)assert.equal(await page.inputValue('#device'),'')
     await page.setViewportSize({width:375,height:800})
     assert.ok(await page.evaluate(()=>document.body.scrollWidth<=innerWidth))
     assert.deepEqual(errors,[])

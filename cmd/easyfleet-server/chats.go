@@ -11,7 +11,7 @@ import (
 
 func (s *store) bound(c queue.Chat) bool {
 	model, ok := s.routes[c.Device].Models[c.Provider]
-	return ok && model == c.Model && c.Device != "" && s.routes.owner(c.Project, c.Provider) == c.Device
+	return ok && model == c.Model && s.routes.allows(c.Device, c.Project, c.Provider)
 }
 
 func (s *store) openChat(c queue.Chat) (queue.Chat, error) {

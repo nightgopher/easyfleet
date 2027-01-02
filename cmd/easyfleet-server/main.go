@@ -138,7 +138,7 @@ func serve(ctx context.Context, dir, config string) error {
 	}
 	var grants routes
 	if decode(bytes.NewReader(b), &grants) != nil || !grants.valid() {
-		return errors.New("expected device IDs, slots and one owner per project")
+		return errors.New("expected device IDs, slots and project tool grants")
 	}
 	return runServer(ctx, dir, grants, nil)
 }

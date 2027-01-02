@@ -12,22 +12,33 @@ async function call(path,body={}){
 }
 const routes=new Map()
 let tasks=[],focusID='',cursor=0,delta=null,pending=null,loading=false
+function deviceChanged(){
+  const route=routes.get($('project').value)?.get($('device').value)
+  $('provider').replaceChildren(...(route?.tools||[]).map(v=>new Option(names[v],v)))
+  $('route').textContent=route?'此设备最多同时执行 '+route.slots+' 项任务':'请选择执行设备'
+  $('submit').disabled=!route
+}
 function projectChanged(){
-  const route=routes.get($('project').value)
-  $('provider').replaceChildren(...route.tools.map(v=>new Option(names[v],v)))
-  $('route').textContent='执行设备 '+route.id+' · 最多 '+route.slots+' 个并行任务'
+  const choices=routes.get($('project').value)
+  const options=[...choices.keys()].map(id=>new Option(id,id))
+  if(options.length>1)options.unshift(new Option('请选择设备',''))
+  $('device').replaceChildren(...options)
+  deviceChanged()
 }
 function compose(t){
   focusID=''
   $('form').hidden=false
   $('detail').hidden=true
   $('title').textContent=t?'继续会话':'新任务'
+  for(const id of ['project','device','provider','session'])$(id).disabled=!!t
   $('session').value=t?t.session:'session-'+crypto.randomUUID().slice(0,8)
   if(t){
     $('project').value=t.project
     projectChanged()
+    $('device').value=t.device
+    deviceChanged()
     $('provider').value=t.provider
-  }
+  }else projectChanged()
   $('prompt').value=''
   pending=null
   render()
@@ -41,7 +52,7 @@ function render(){
     const b=document.createElement('button'),title=document.createElement('b'),info=document.createElement('small')
     b.classList.toggle('selected',focusID===t.id)
     title.textContent=t.prompt.slice(0,80)
-    info.textContent=[names[t.provider],t.project,labels[t.status]].join(' · ')
+    info.textContent=[t.project,t.device,names[t.provider],labels[t.status]].join(' · ')
     b.append(title,info)
     b.onclick=()=>select(t)
     return b
@@ -56,7 +67,7 @@ function describe(t){
   $('request').textContent=t.prompt
   $('uncertain').hidden=t.status!=='uncertain'
   $('cancel').hidden=!['queued','running','uncertain'].includes(t.status)
-  $('again').disabled=t.status==='uncertain'||!routes.get(t.project)?.tools.includes(t.provider)||routes.get(t.project)?.id!==t.device
+  $('again').disabled=t.status==='uncertain'||t.session.startsWith('efc-')||!routes.get(t.project)?.get(t.device)?.tools.includes(t.provider)
   $('again').onclick=()=>compose(t)
   $('saved').hidden=!t.branch
   $('saved').textContent='分支 '+t.branch+(t.checkpoint?'\n检查点 '+t.checkpoint:'')
@@ -108,7 +119,7 @@ async function refresh(){
 }
 $('form').onsubmit=async e=>{
   e.preventDefault()
-  const data={project:$('project').value,provider:$('provider').value,session:$('session').value,prompt:$('prompt').value}
+  const data={project:$('project').value,device:$('device').value,provider:$('provider').value,session:$('session').value,prompt:$('prompt').value}
   if(!data.prompt.trim()||new TextEncoder().encode(data.prompt).length>65536)return warn('请填写 64 KiB 以内的任务要求。')
   const fingerprint=JSON.stringify(data)
   if(!pending||pending.fingerprint!==fingerprint)pending={fingerprint,id:crypto.randomUUID()}
@@ -128,12 +139,21 @@ $('new').onclick=()=>compose()
 async function start(){
   const devices=await call('routes')
   for(const [id,d] of Object.entries(devices))for(const [p,tools] of Object.entries(d.projects)){
-    routes.set(p,{id,slots:d.slots,tools})
-    $('project').add(new Option(p,p))
+    if(!routes.has(p)){
+      routes.set(p,new Map())
+      $('project').add(new Option(p,p))
+    }
+    routes.get(p).set(id,{slots:d.slots,tools})
   }
   $('project').onchange=projectChanged
-  projectChanged()
-  compose()
+  $('device').onchange=deviceChanged
+  if(routes.size){
+    compose()
+  }else{
+    $('form').hidden=true
+    $('new').disabled=true
+    warn('队列待命中，尚未配置项目和执行设备。')
+  }
   await refresh()
   setInterval(refresh,1500)
 }
