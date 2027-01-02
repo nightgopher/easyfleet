@@ -1,0 +1,237 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"log/slog"
+	"maps"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/multica-ai/multica/server/internal/daemon/execenv"
+)
+
+func fleetLayerFixture(t *testing.T, bin, root string) (Task, *localDirectoryAssignment) {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := filepath.Join(t.TempDir(), "layer.json")
+	data, _ := json.Marshal(map[string]any{"binary": bin, "root": root, "projects": map[string]any{"p": map[string]string{"path": dir, "project": "fleet/demo"}}})
+	if err := os.WriteFile(name, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FLEET_LAYERFS_CONFIG", name)
+	ref, _ := json.Marshal(localDirectoryRef{LocalPath: dir, DaemonID: "mac"})
+	task := Task{WorkspaceSlug: "easyfleet", WorkspaceID: "w", ProjectID: "p", AgentID: "agent", ChatSessionID: "session", ChatMessage: "/layerfs test", PriorSessionID: "old", PriorWorkDir: dir, ProjectResources: []ProjectResourceData{{ResourceType: localDirectoryResourceType, ResourceRef: ref}}}
+	task = fleetPlan(task, "codex", "mac")
+	a, err := localDirectoryAssignmentForTask(task, "mac")
+	if err != nil || a == nil {
+		t.Fatal(err)
+	}
+	return task, a
+}
+
+func TestFleetLayerPlan(t *testing.T) {
+	t.Setenv("FLEET_LAYERFS_CONFIG", "")
+	if len(fleetLayerCapabilities(nil)) != 0 {
+		t.Fatal("unexpected capability")
+	}
+	root, _ := filepath.EvalSymlinks(t.TempDir())
+	task, a := fleetLayerFixture(t, "/usr/bin/false", root)
+	if !localDirectoryLockExempt(task) || task.PriorSessionID != "" || task.PriorWorkDir != "" || len(fleetLayerCapabilities(nil)) != 1 {
+		t.Fatal("bad routing")
+	}
+	m, err := fleetLayerPlan(task, "codex", false, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.open(context.Background()) == nil {
+		t.Fatal("unexpected fallback")
+	}
+	if _, err = m.finish(false); err == nil {
+		t.Fatal("unsafe cleanup")
+	}
+	if _, err = m.finish(true); err == nil {
+		t.Fatal("lost save error")
+	}
+	if _, err = fleetLayerPlan(task, "codex", true, a); err == nil {
+		t.Fatal("custom command")
+	}
+	if _, err = fleetLayerPlan(task, "pi", false, a); err == nil {
+		t.Fatal("unsupported provider")
+	}
+	if _, err = fleetLayerPlan(task, "codex", false, nil); err == nil {
+		t.Fatal("missing binding")
+	}
+	task.ProjectID = "different"
+	if _, err = fleetLayerPlan(task, "codex", false, a); err == nil {
+		t.Fatal("unconfigured project")
+	}
+	task.ProjectID = "p"
+	a.RealPath += "/changed"
+	if _, err = fleetLayerPlan(task, "codex", false, a); err == nil {
+		t.Fatal("stale path")
+	}
+	for _, msg := range []string{"ordinary", "/layerfs-demo foo", "test\n\n---\n/layerfs foo"} {
+		task.ChatMessage = msg
+		if localDirectoryLockExempt(fleetPlan(task, "codex", "mac")) {
+			t.Fatal(msg)
+		}
+	}
+}
+
+// Opt in with an absolute path to the standalone 2.0.2 CLI. Only synthetic
+// files are imported and the private Store lives inside this test directory.
+func TestFleetLayerReal(t *testing.T) {
+	bin := os.Getenv("FLEET_TEST_LAYERFS_BIN")
+	if bin == "" {
+		t.Skip("requires LayerFS")
+	}
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, a := fleetLayerFixture(t, bin, root)
+	file := filepath.Join(a.RealPath, "test")
+	if err := os.WriteFile(file, []byte("base"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	plan := func(session string) *fleetLayerWorkspace {
+		task.ChatSessionID = session
+		m, err := fleetLayerPlan(task, "codex", false, a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	first, second := plan("a"), plan("b")
+	ctx := context.Background()
+	for _, args := range [][]string{{"home", "init"}, {"store", "create", "fleet"}, {"project", "init", "fleet/demo", a.RealPath}} {
+		if _, err := first.call(ctx, args...); err != nil {
+			t.Fatal(args, err)
+		}
+	}
+	open := func(m *fleetLayerWorkspace) {
+		t.Helper()
+		if err := m.open(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save := func(m *fleetLayerWorkspace) {
+		t.Helper()
+		id, err := m.finish(true)
+		if err != nil || id == "" {
+			t.Fatal(err)
+		}
+		m.head = ""
+	}
+	read := func(dir, want string) {
+		got, err := os.ReadFile(filepath.Join(dir, "test"))
+		if err != nil || string(got) != want {
+			t.Fatal(got, err)
+		}
+	}
+	open(first)
+	open(second)
+	if err := plan("a").open(ctx); err == nil {
+		t.Fatal("reused busy workspace")
+	}
+	for _, m := range []*fleetLayerWorkspace{first, second} {
+		read(m.path, "base")
+		if err := os.WriteFile(filepath.Join(m.path, "test"), []byte(m.branch), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read(first.path, first.branch)
+	read(second.path, second.branch)
+	save(first)
+	save(second)
+	again := plan("a")
+	open(again)
+	read(again.path, first.branch)
+	if err := os.WriteFile(filepath.Join(again.path, "binary"), []byte{0, 255, 3}, 0755); err != nil {
+		t.Fatal(err)
+	}
+	old := again.head
+	again.head = strings.Repeat("0", len(old))
+	if _, err := again.finish(true); err == nil {
+		t.Fatal("expected stale head refusal")
+	}
+	read(again.path, first.branch)
+	again.head = old
+	save(again)
+	final := plan("a")
+	open(final)
+	got, err := os.ReadFile(filepath.Join(final.path, "binary"))
+	if err != nil || string(got) != string([]byte{0, 255, 3}) {
+		t.Fatal(got, err)
+	}
+	if err := os.Remove(filepath.Join(final.path, "binary")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(final.path, "dir"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(final.path, "dir", "empty"), nil, 0644); err != nil {
+		t.Fatal(err)
+	}
+	save(final)
+	check := plan("a")
+	open(check)
+	if _, err := os.Stat(filepath.Join(check.path, "binary")); !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(check.path, "dir", "empty")); err != nil {
+		t.Fatal(err)
+	}
+	save(check)
+	read(a.RealPath, "base")
+}
+
+func TestFleetLayerRuntimeCleanup(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CODEX_HOME", t.TempDir())
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "AGENTS.md"), []byte("original\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	baseline, err := fleetLayerScan(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, err := execenv.Prepare(execenv.PrepareParams{
+		WorkspacesRoot: t.TempDir(), WorkspaceID: "ws-test", TaskID: "11111111-2222-3333-4444-555555555555",
+		AgentName: "Test", Provider: "codex", LocalWorkDir: dir,
+		Task: execenv.TaskContextForEnv{ChatSessionID: "session", AgentID: "agent"},
+	}, slog.Default())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer env.Cleanup(true)
+	if !env.LocalDirectory || env.WorkDir != dir {
+		t.Fatal("wrong workdir")
+	}
+	if _, err := fleetLayerScan(dir); err == nil {
+		t.Fatal("runtime files eligible for checkpoint")
+	}
+	if err := execenv.CleanupRuntimeConfig(dir, "codex"); err != nil {
+		t.Fatal(err)
+	}
+	if err := execenv.CleanupSidecars(env.RootDir); err != nil {
+		t.Fatal(err)
+	}
+	after, err := fleetLayerScan(dir)
+	if err != nil || !maps.Equal(after, baseline) {
+		t.Fatal("runtime files leaked", err, after)
+	}
+	if err := os.Symlink(t.TempDir(), filepath.Join(dir, "link")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fleetLayerScan(dir); err == nil {
+		t.Fatal("accepted symlink")
+	}
+}

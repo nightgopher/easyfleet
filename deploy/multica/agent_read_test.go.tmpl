@@ -14,3 +14,12 @@ func TestFleetReadPolicy(t *testing.T) {
 		t.Fatal(p)
 	}
 }
+
+func TestFleetLayerPolicy(t *testing.T) {
+	p := map[string]any{}
+	fleetReadPolicy(p, ExecOptions{FleetLayer: true, Cwd: "/mount"})
+	sb := p["sandboxPolicy"].(map[string]any)
+	if p["cwd"] != "/mount" || sb["type"] != "workspaceWrite" || sb["writableRoots"].([]string)[0] != "/mount" || sb["networkAccess"] != false || p["approvalPolicy"] != "never" {
+		t.Fatal(p)
+	}
+}

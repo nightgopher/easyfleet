@@ -1930,7 +1930,7 @@ const dispatch = (() => {
         const a=agents.find(a=>privatePreset(a,r)&&a.model)
         return r.id===selected?.id?[model,effort]:[a?.model||'',a?.thinking_level||'']
       },
-      bindings,supportsDirectory,canAsk,isProduct,meetingCall,readModels,ensurePreset,withLocation,gather,running,failed:k=>failedThreads.has(k),
+      bindings,supportsDirectory,canAsk,canLayer,isProduct,meetingCall,readModels,ensurePreset,withLocation,gather,running,failed:k=>failedThreads.has(k),
       add:s=>{sessions.unshift(s);historyList()},
       collect:k=>{
         if(!chat(k)||pref(chat(k)).pinned||running(k)||drafts.get(k))return
@@ -3442,7 +3442,8 @@ const dispatch = (() => {
   const loadingCatalog=()=>!catalog.length&&discovery==='正在读取模型…'
   const supportsDirectory=r=>projectID&&localDir(r)&&r?.metadata?.capabilities?.includes('easyfleet-directory-v1')
   const canAsk=r=>supportsDirectory(r)&&r.provider==='codex'&&!r.profile_id
-  const modePrefix=/^\/(ask|isolated)(?: |$)/
+  const canLayer=r=>canAsk(r)&&localDir(r).execution_mode!=='worktree'&&r.metadata.capabilities.includes('easyfleet-layerfs-v1')
+  const modePrefix=/^\/(ask(?= |$)|isolated(?= |$)|layerfs)(?:\s+|$)/
   const picker=(key,label,items,i)=>'<label class="choice" data-caption="'+esc(label)+'" title="'+esc(label)+'">'+icon(i)+'<select aria-label="'+esc(label)+'" id="'+key+'"'+(current&&key!=='runtime'&&key!=='directoryMode'||busy||key==='model'&&loadingCatalog()||infraDraft&&['project','machine'].includes(key)?' disabled':'')+'>'+items+'</select>'+(!current||key==='runtime'||key==='directoryMode'?icon('chevron-down'):'')+'</label>'
   const modelAction=(id,label,value,symbol)=>'<button class="choice modelAction" data-caption="'+label+'" title="切换'+label+'" type="button" id="'+id+'">'+icon(symbol)+'<span class="truncate">'+esc(value)+'</span>'+icon('chevron-down')+'</button>'
   function controls(){
@@ -3493,7 +3494,7 @@ const dispatch = (() => {
       (current?'<button type="button" id="changeTarget" title="换设备、工具或模型继续本次对话">切换 / 交接</button><button type="button" id="delegate" title="临时指定一台或多台设备">@ 仅本条</button>':'<button type="button" aria-label="刷新模型" title="刷新模型" id="reloadModels">'+icon('refresh-cw')+'</button>')
     if(!auto()&&supportsDirectory(selected)&&!isProduct(selected)){
       $('#choices').insertAdjacentHTML('beforeend',picker('directoryMode','本条执行方式',option('','自动判断')+
-        (canAsk(selected)?option('ask','只读提问'):'')+option('isolated','独立工作树'),'database'))
+        (canAsk(selected)?option('ask','只读提问'):'')+option('isolated','独立工作树')+(canLayer(selected)?option('layerfs','LayerFS · 本轮独立分支'):''),'database'))
     }
     if(current&&!projectID&&temporaryDevice(chat(rootOf(current)))&&temporaryHead(selected)?.id===rootOf(current)){
       const clear=document.createElement('button')
@@ -3996,6 +3997,7 @@ const dispatch = (() => {
       if(!content.slice(dirMode[0].length).trim())return toast('请在命令后输入任务')
       if(steer)return toast('执行方式只能用于新一轮，请选择排队')
       if(!supportsDirectory(selected)||isProduct(selected))return toast('请先选择支持此模式的项目执行设备')
+      if(dirMode[1]==='layerfs'&&!canLayer(selected))return toast('请选择已启用 LayerFS 的内置 Codex 和原目录项目')
       if(dirMode[1]==='ask'&&!canAsk(selected))return toast('只读提问需要支持只读沙箱的 Codex')
     }
     const kbKey=knowledgeKey(),kbSelection=knowledgeDrafts.get(kbKey),kbProject=projectID
@@ -4115,7 +4117,9 @@ const dispatch = (() => {
           }
           body.attachment_ids.push(item.id)
         }
-        body.content='〔附件 '+files.length+' 个〕\n'+payload
+        // Keep execution directives ahead of the attachment label for daemon routing.
+        const marker='〔附件 '+files.length+' 个〕\n'
+        body.content=dirMode?'/'+dirMode[1]+' '+marker+payload.slice(dirMode[0].length):marker+payload
       }
       if(parentTask)body.submission_id=crypto.randomUUID()
       const sent=await call('/chat/sessions/'+encodeURIComponent(key)+'/messages',body)

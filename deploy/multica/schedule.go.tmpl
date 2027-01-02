@@ -56,6 +56,14 @@ func fleetInGit(path string) bool {
 // Copy the resource and keep all extra metadata; project bindings are unchanged.
 func fleetPlan(task Task, provider, daemonID string) Task {
 	text := fleetRequest(task)
+	task.fleetLayer = task.ChatSessionID != "" && fleetLayerRequest(text)
+	if task.fleetLayer {
+		task.fleetReadOnly = false
+		task.PriorSessionID = ""
+		task.PriorWorkDir = ""
+		task.Repos = nil
+		return task
+	}
 	if text == "" {
 		return task
 	}
@@ -116,6 +124,9 @@ func fleetReadDir() (string, func(), error) {
 	return dir, func() { _ = os.RemoveAll(dir) }, nil
 }
 func fleetBrief(task Task, a *localDirectoryAssignment) string {
+	if task.fleetLayer {
+		return "\n本轮使用 LayerFS 独立分支。项目快照已导出，只在当前目录中工作，不另行检出仓库、不操作原目录、不发布。运行结束时设备自动保存检查点。"
+	}
 	if task.fleetReadOnly {
 		dir := ""
 		if a != nil {

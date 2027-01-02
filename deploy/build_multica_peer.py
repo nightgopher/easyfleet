@@ -79,7 +79,7 @@ with tempfile.TemporaryDirectory() as tmp:
     lock = (source/'local_directory.go').read_text()
     token = 'func localDirectoryLockExempt(task Task) bool {\n\treturn task.ChatSessionID != ""'
     if lock.count(token)!=1: raise SystemExit('Unexpected path mutex code')
-    overlay('local_directory.go',lock.replace(token,token+' && (task.WorkspaceSlug != "easyfleet" || task.fleetReadOnly)'))
+    overlay('local_directory.go',lock.replace(token,token+' && (task.WorkspaceSlug != "easyfleet" || task.fleetReadOnly || task.fleetLayer)'))
     overlay('fleet_lock_test.go', """package daemon
 import "testing"
 func TestFleetChatLock(t *testing.T) {
@@ -114,7 +114,10 @@ func TestFleetChatLock(t *testing.T) {
     body = Path(client).read_text()
     caps = 'func daemonCommonCapabilities() []string {\n\treturn []string{'
     if body.count(caps)!=1: raise SystemExit('Unexpected daemon capabilities')
-    overlay('client.go', body.replace(caps, caps+'\n "easyfleet-chat-effort-v1","easyfleet-directory-v1",'))
+    end_caps = 'protocol.DaemonCapabilityDocCommentV1,\n\t}\n}'
+    if body.count(end_caps)!=1: raise SystemExit('Unexpected end of daemon capabilities')
+    body = body.replace(end_caps, 'protocol.DaemonCapabilityDocCommentV1,\n\t})\n}')
+    overlay('client.go', body.replace(caps, caps.replace('return []string{','return fleetLayerCapabilities([]string{')+'\n "easyfleet-chat-effort-v1","easyfleet-directory-v1",'))
     # Deliver original images directly to supported runtimes, including on resume.
     def patch(name, edits, package=source):
         body = (package/name).read_text()
@@ -125,14 +128,14 @@ func TestFleetChatLock(t *testing.T) {
         if package!=source:
             replacements[str(package/name)] = replacements.pop(str(source/name))
     templates=Path(__file__).parent/'multica'
-    for name in ('schedule.go','schedule_test.go','images.go','images_test.go','thinking.go','thinking_test.go','recovery.go','recovery_test.go','magpie.go','magpie_test.go'):
+    for name in ('schedule.go','schedule_test.go','layerfs.go','layerfs_test.go','images.go','images_test.go','thinking.go','thinking_test.go','recovery.go','recovery_test.go','magpie.go','magpie_test.go'):
         overlay('fleet_'+name,(templates/(name+'.tmpl')).read_text())
     start='prompt, skillInvocation := buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)'
     opts='execOpts := agent.ExecOptions{'
     selection='selection := resolveTaskModelSelection(ctx, provider,'
     fresh='freshPrompt, freshSkills := buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)'
     annotate='errMsg = annotateCodexRetiredCompaction(errMsg, provider)'
-    patch('types.go',[('type Task struct {','type Task struct {\n fleetReadOnly bool')])
+    patch('types.go',[('type Task struct {','type Task struct {\n fleetReadOnly bool\n fleetLayer bool')])
     park='if waitErr := d.client.MarkTaskWaitingLocalDirectory(ctx, task.ID, reason); waitErr != nil {'
     # Both the regular and the snapshot lock may be contended.
     if (source/'daemon.go').read_text().count(park)!=2: raise SystemExit('Unexpected wait paths')
@@ -163,13 +166,39 @@ func fleetAntigravitySupplementHookCommand(task Task, env *execenv.Environment) 
         ('reason := fmt.Sprintf("local_directory %s", localAssignment.AbsPath)','reason := localAssignment.DisplayName()'),
         ('taskLog.Info("local_directory: worktree snapshot waiting for holder",',
          'reason=d.fleetWaitReason(task,holder,reason)\n taskLog.Info("local_directory: worktree snapshot waiting for holder",'),
-        ('prepParams.LocalWorkDir = localAssignment.AbsPath','''prepParams.LocalWorkDir = localAssignment.AbsPath
-        if task.fleetReadOnly {
+        ('localAssignment, _ := localDirectoryAssignmentForTask(task, d.cfg.DaemonID)', '''localAssignment, _ := localDirectoryAssignmentForTask(task, d.cfg.DaemonID)
+        var layer *fleetLayerWorkspace
+        layerClean := false
+        if task.fleetLayer {
+            var planErr error
+            layer,planErr=fleetLayerPlan(task,provider,usesCustomProfileCommand,localAssignment)
+            if planErr!=nil{return TaskResult{},planErr}
+            taskCtx.ProjectResources=nil
+        }'''),
+        ('if cleanupErr != nil && env.LocalWorktree != nil {', '''layerClean = cleanupErr == nil
+        if cleanupErr != nil && env.LocalWorktree != nil {'''),
+        ('if localAssignment != nil && !localAssignment.UsesWorktree() && localDirectoryLockExempt(task) {',
+         'if !task.fleetLayer && localAssignment != nil && !localAssignment.UsesWorktree() && localDirectoryLockExempt(task) {'),
+        ('prepParams.LocalWorkDir = localAssignment.AbsPath','''if layer!=nil {
+            if openErr:=layer.open(prepareCtx);openErr!=nil{return TaskResult{},openErr}
+            defer func(){
+                taskResult.SessionID=""
+                taskResult.WorkDir=""
+                checkpoint,saveErr:=layer.finish(layerClean)
+                if saveErr!=nil{
+                    taskLog.Error("LayerFS finalize incomplete","error",saveErr)
+                    returnErr=errors.Join(returnErr,&worktreePreservedError{err:saveErr})
+                    return
+                }
+                taskResult.Comment += fmt.Sprintf("\\n\\nLayerFS 分支 %s · 检查点 %s（未发布）",layer.branch,checkpoint)
+            }()
+            prepParams.LocalWorkDir=layer.path
+        } else if task.fleetReadOnly {
           dir,cleanup,readErr:=fleetReadDir()
           if readErr!=nil{return TaskResult{},readErr}
           defer cleanup()
           prepParams.LocalWorkDir=dir
-        }'''),
+        } else {prepParams.LocalWorkDir=localAssignment.AbsPath}'''),
         ('if supplementSupported {\n\t\ttaskCapabilities', 'if supplementSupported && !task.fleetReadOnly {\n\t\ttaskCapabilities'),
         ('stopPrepareLease := d.startTaskPrepareLeaseExtender(prepareCtx, task, taskLog)', '''if strings.HasPrefix(fleetRequest(task),"/ask ") && (!task.fleetReadOnly || usesCustomProfileCommand) {
           return TaskResult{},fmt.Errorf("只读提问需要内置 Codex")
@@ -189,11 +218,11 @@ func fleetAntigravitySupplementHookCommand(task Task, env *execenv.Environment) 
         fleetImages, imageErr := d.client.fleetImages(ctx, &task, imageProvider, taskTempDir)
         if imageErr!=nil {return TaskResult{},imageErr}
         '''+start),
-        (opts,'prompt += fleetRecovery(ctx,task,agentEnv)+fleetBrief(task,localAssignment)+fleetAntigravityImagesPrompt(provider,fleetImages)\n fleetTurnStart := time.Now()\n'+opts+'\nFleetImages: fleetImages, FleetReadOnly: task.fleetReadOnly,'),
+        (opts,'prompt += fleetRecovery(ctx,task,agentEnv)+fleetBrief(task,localAssignment)+fleetAntigravityImagesPrompt(provider,fleetImages)\n fleetTurnStart := time.Now()\n'+opts+'\nFleetImages: fleetImages, FleetReadOnly: task.fleetReadOnly, FleetLayer: task.fleetLayer,'),
     ])
     agent=server/'pkg/agent'
     field='type ExecOptions struct {'
-    patch('agent.go',[(field,field+'\n FleetImages []string\n FleetReadOnly bool')],agent)
+    patch('agent.go',[(field,field+'\n FleetImages []string\n FleetReadOnly bool\n FleetLayer bool')],agent)
     marker='turnParams := map[string]any{'
     turn='codexTurnInput(turnPrompt, opts.ResumeExpected, resumed, opts.ResumeContinuityNotice)'
     patch('codex.go',[
@@ -223,7 +252,7 @@ func fleetAntigravitySupplementHookCommand(task Task, env *execenv.Environment) 
         subprocess.run(args,cwd=server,check=True)
     run('go','test','-overlay',manifest,'-run','TestFleet|Test.*LocalDirectoryLock|TestLocalPathLocker|TestIssueTasksStillSerialise|Test.*APITransport','./internal/daemon','./internal/cli','./pkg/agent')
     # The idle reload watcher compares main.version, not the commit or file hash.
-    flags = '-s -w -X main.version=0.15.1+fleet.directory.1 -X main.commit='+revision[:9]+'-fleet -X main.buildCommit='+revision
+    flags = '-s -w -X main.version=0.15.1+fleet.layerfs.1 -X main.commit='+revision[:9]+'-fleet -X main.buildCommit='+revision
     import os
     env=dict(os.environ)
     if env.get('FLEET_TARGET_LINUX')=='1':env.update(GOOS='linux',GOARCH='amd64',CGO_ENABLED='0')
