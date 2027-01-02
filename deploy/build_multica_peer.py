@@ -128,7 +128,15 @@ func TestFleetChatLock(t *testing.T) {
         if package!=source:
             replacements[str(package/name)] = replacements.pop(str(source/name))
     templates=Path(__file__).parent/'multica'
-    for name in ('schedule.go','schedule_test.go','layerfs.go','layerfs_mount.go','layerfs_test.go','layerfs_mount_test.go','images.go','images_test.go','thinking.go','thinking_test.go','recovery.go','recovery_test.go','magpie.go','magpie_test.go'):
+    # Compile the same Go sources in the upstream daemon package without
+    # modifying its module, checkout or dependency graph.
+    shared = Path(__file__).resolve().parents[1] / 'internal/layerfs'
+    for name in ('workspace.go', 'mount.go'):
+        body = (shared / name).read_text()
+        if not body.startswith('package layerfs\n'):
+            raise SystemExit('Unexpected LayerFS package')
+        overlay('fleet_layerfs_' + name, body.replace('package layerfs','package daemon',1))
+    for name in ('schedule.go','schedule_test.go','layerfs.go','layerfs_test.go','layerfs_mount_test.go','images.go','images_test.go','thinking.go','thinking_test.go','recovery.go','recovery_test.go','magpie.go','magpie_test.go'):
         overlay('fleet_'+name,(templates/(name+'.tmpl')).read_text())
     start='prompt, skillInvocation := buildRuntimePrompt(task, provider, env.SkillDirectories, promptOptions...)'
     opts='execOpts := agent.ExecOptions{'

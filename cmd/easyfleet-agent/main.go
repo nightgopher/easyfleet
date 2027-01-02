@@ -1,0 +1,70 @@
+// easyfleet-agent accepts a JSON array of local tasks and emits JSON Lines.
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+	"unicode/utf8"
+
+	"github.com/nightgopher/easyfleet/internal/agent"
+)
+
+func readJobs(input io.Reader) ([]agent.Job, error) {
+	const limit = 1 << 20
+	data, err := io.ReadAll(io.LimitReader(input, limit+1))
+	if err != nil || len(data) > limit || !utf8.Valid(data) {
+		return nil, errors.New("expected up to 1 MiB of UTF-8 JSON")
+	}
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	var jobs []agent.Job
+	if dec.Decode(&jobs) != nil || dec.Decode(new(any)) != io.EOF {
+		return nil, errors.New("expected one JSON array of session and prompt pairs")
+	}
+	return jobs, nil
+}
+
+func run() error {
+	var r agent.Runner
+	flag.StringVar(&r.Project, "project", "", "project ID in FLEET_LAYERFS_CONFIG")
+	flag.StringVar(&r.Home, "codex-home", "", "dedicated private Codex directory")
+	flag.StringVar(&r.Codex, "codex", "codex", "Codex executable")
+	flag.StringVar(&r.Model, "model", "", "override configured Codex model")
+	flag.DurationVar(&r.Timeout, "timeout", 30*time.Minute, "time limit per task, excluding checkpoint cleanup")
+	flag.Usage = func() {
+		fmt.Fprintln(os.Stderr, `Usage: easyfleet-agent -project ID -codex-home DIR < jobs.json
+stdin: [{"session":"ui","prompt":"..."}] (1-4 independent sessions)
+stdout: one JSON event per line`)
+		flag.PrintDefaults()
+	}
+	flag.Parse()
+	if flag.NArg() != 0 || r.Project == "" || r.Home == "" {
+		flag.Usage()
+		return errors.New("invalid arguments")
+	}
+	jobs, err := readJobs(os.Stdin)
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return r.Run(ctx, jobs, os.Stdout)
+}
+
+func main() {
+	// A closed event consumer must allow checkpoint cleanup to finish.
+	signal.Ignore(syscall.SIGPIPE)
+	if err := run(); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}

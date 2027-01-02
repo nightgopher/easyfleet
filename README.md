@@ -77,6 +77,7 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o easyfleet-workbench 
 | 新设备邀请、手机审批配对与 Mac 接入助手 | [设备接入与审批](docs/device-enrollment.md) |
 | 分叉对话、委派 Issue 与汇总进度 | [项目工作台](docs/project-workbench.md) |
 | 配置 LayerFS、试合并与恢复 | [LayerFS 并行开发指南](docs/layerfs.md) |
+| 在本机独立执行并续跑 Codex 任务 | [EasyFleet Agent](docs/easyfleet-agent.md) |
 | 理解当前调度链路和独立执行端规划 | [执行架构](docs/execution-architecture.md) |
 | 打 tag、CI 自动发版、`.deb` 与 macOS 公证 `.dmg` | [版本与发布](docs/RELEASING.md) · [更新记录](CHANGELOG.md) |
 | 设计原则与交互约束 | [DESIGN.md](DESIGN.md) · [PRODUCT.md](PRODUCT.md) |

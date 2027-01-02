@@ -23,12 +23,12 @@
 
 ## 模块和数据流
 
-[执行架构](execution-architecture.md)说明各组件的职责和后续迁移计划。
+下列步骤描述工作台通道。[本机 EasyFleet Agent](easyfleet-agent.md) 可绕过工作台直接执行，两条通道共用工作空间代码。详见[执行架构](execution-architecture.md)。
 
 1. `web/dispatch.js` 和 `web/desk.js` 根据设备上报的 `easyfleet-layerfs-v1` 显示入口。新执行端还通过 `easyfleet-layerfs-scoped-v1` 和项目 ID 的 SHA-256 前 12 字节匹配项目，不上报路径和 Store 名。项目标记只用于选择界面默认值。设备端始终校验项目 ID 和真实目录。请通过 HTTPS 或本机 localhost 使用工作台，以便浏览器使用 Web Crypto。为限制请求头大小，配置超过 64 个项目时沿用显式选择模式。只有旧版通用标记的设备也需手选 LayerFS。
 2. `deploy/multica/schedule.go.tmpl` 在获取原目录锁之前确定执行方式。LayerFS 任务清除上次执行的工作目录、模型会话指针和检出提示。只使用 EasyFleet 项目直接对话，不接管 Issue、自动化或其他工作区。
-3. `deploy/multica/layerfs.go.tmpl` 核对项目、设备真实路径和本地授权，从 main 分叉或复用会话分支。用独占目录 `run-<分支名>` 防止并发进入同一分支。同设备不同分支不等待原目录锁。
-4. `deploy/multica/layerfs_mount.go.tmpl` 调用 `workspace mount --host`，验证返回的分支、检查点和挂载路径，使用独立进程读写并移除一个临时文件。原生路径不导出项目，也不逐文件计算基线哈希。macOS 使用本机 NFS，首次可能要求允许 Multica 访问网络卷。Linux 使用 FUSE。挂载和探测共限 25 秒，其中读写最多 8 秒。
+3. `deploy/multica/layerfs.go.tmpl` 和 `internal/layerfs/workspace.go` 核对项目、设备真实路径和本地授权，从 main 分叉或复用会话分支。用独占目录 `run-<分支名>` 防止并发进入同一分支。同设备不同分支不等待原目录锁。
+4. `internal/layerfs/mount.go` 调用 `workspace mount --host`，验证返回的分支、检查点和挂载路径，使用独立进程读写并移除一个临时文件。原生路径不导出项目，也不逐文件计算基线哈希。macOS 使用本机 NFS，首次可能要求允许 Multica 访问网络卷。Linux 使用 FUSE。挂载和探测共限 25 秒，其中读写最多 8 秒。
 5. `deploy/build_multica_peer.py` 把独立目录交给 Multica，保留任务领取、取消与消息回传。Codex 使用 workspaceWrite，命令网络和提权关闭。沙箱只约束 Codex，外部工具仍需独立授权。仅接入可信项目。
 6. 进程结束且清理完运行文件后，原生模式用 `workspace status` 刷新写入，分页检查 `workspace changes`，用挂载时的版本执行 `workspace commit --expected`。再次核对分支头、挂载版本和未提交变更，确认干净后才卸载、释放独占目录。导出模式用 `file apply --expected` 提交差异，再导出检查点核对全树。两者都尝试保存失败和取消任务的部分进展。成功时回复附分支、检查点和实际模式。
 7. 工作台从选中分支的最新答复提取检查点，生成试合并命令。设备上的 `deploy/layerfs_review.py` 使用同一份配置和 Store，创建单独的审查分支。工作台不会直接运行本机命令。

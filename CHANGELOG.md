@@ -2,6 +2,7 @@
 
 ## 未发布
 
+- 新增[本机 EasyFleet Agent](docs/easyfleet-agent.md)，可直接调用 Codex App Server 并行处理最多四个会话，逐行输出进度并保存 LayerFS 检查点。工作台沿用 Multica 调度。
 - 私网工作台可为指定设备和项目启用 [LayerFS 并行开发](docs/layerfs.md)。同一内置 Codex 一次最多创建四个独立会话，支持原生挂载和目录导出。
 - 工作台支持查看分支进度、检查点和变更项数，可为单个或多个检查点生成设备端试合并命令。发布 LayerFS 基线需要人工确认，Git 仓库保持原样。
 - 升级已配置的设备前请核对[执行方式](docs/layerfs.md#哪些任务走-layerfs)。匹配项目的隔离任务优先使用 LayerFS，原有 Git 工作树绑定保留。

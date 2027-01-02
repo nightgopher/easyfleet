@@ -1,6 +1,6 @@
 # EasyFleet 执行架构
 
-私网工作台目前通过 Multica 调度任务。启用 LayerFS 后，多个 Codex 会话可以在同一设备上共享项目基线，各自在独立分支中工作。设备端仍由定制的 Multica daemon 启动 Codex。独立的 EasyFleet Agent 属于后续规划。
+私网工作台目前通过 Multica 调度任务。启用 LayerFS 后，多个 Codex 会话可以在同一设备上共享项目基线，各自在独立分支中工作。设备端仍由定制的 Multica daemon 启动 Codex。[本机 EasyFleet Agent](easyfleet-agent.md) 也可从命令行直接启动 Codex App Server，独立运行一批任务。
 
 要发起任务，请看[项目工作台](project-workbench.md#从消息分叉)。要配置执行设备，请看[LayerFS 使用与运维](layerfs.md#启用)。
 
@@ -33,7 +33,8 @@ flowchart TD
 | 工作台网关 | 转发获准的会话操作，处理项目和会话上下文 | [cmd/preview](../cmd/preview/) |
 | Multica 服务与执行端 | 调度、领取、取消、进程管理、回传消息和任务状态 | [定制执行端构建脚本](../deploy/build_multica_peer.py) |
 | EasyFleet 调度逻辑 | 在申请目录锁前选择执行方式，清除不适用的旧工作目录和检出提示 | [schedule.go.tmpl](../deploy/multica/schedule.go.tmpl) |
-| LayerFS 工作空间 | 校验本机配置、占用会话分支、挂载或导出、保存和校验检查点 | [layerfs.go.tmpl](../deploy/multica/layerfs.go.tmpl)、[layerfs_mount.go.tmpl](../deploy/multica/layerfs_mount.go.tmpl) |
+| LayerFS 工作空间 | 校验本机配置、占用会话分支、挂载或导出、保存和校验检查点 | [workspace.go](../internal/layerfs/workspace.go)、[mount.go](../internal/layerfs/mount.go) |
+| 本机 Agent | 读取任务、恢复对话、调用 Codex App Server、回传事件 | [命令入口](../cmd/easyfleet-agent/)、[执行器](../internal/agent/) |
 | 审查工具 | 核实检查点版本，建立独立审查分支，遇到冲突停止 | [layerfs_review.py](../deploy/layerfs_review.py) |
 
 ### 三种容易混淆的操作
@@ -46,9 +47,9 @@ LayerFS 负责文件隔离。原生挂载和目录导出都无需 Git Worktree�
 
 ## 独立执行端迁移计划
 
-目标是让新任务可以由 EasyFleet 独立执行，同时保留 Multica 兼容通道。下表是拟议的开发顺序和验收条件，现有部署仍需 Multica。
+目标是让新任务可以由 EasyFleet 独立执行，同时保留 Multica 兼容通道。第一阶段已提供本机命令和[集成测试](../tests/native_agent_test.py)。工作台仍需 Multica，第二至第五阶段尚未接入。
 
-| 阶段 | 拟实现的能力 | 验收条件 |
+| 阶段 | 能力 | 验收条件 |
 | --- | --- | --- |
 | 1. 本机 EasyFleet Agent | 从定制 daemon 中提取工作空间逻辑，直接驱动 Codex App Server | 不连接 Multica，在合成项目上运行两个任务，分别回传输出、保存检查点，能按会话继续工作 |
 | 2. 队列与恢复 | 由 EasyFleet Server 记录任务归属、并发额度、事件顺序和取消请求 | 重复提交只执行一次，设备断线后可补读事件，取消后能定位已保存的改动或待恢复现场 |

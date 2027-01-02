@@ -1,4 +1,4 @@
-package daemon
+package layerfs
 
 import (
 	"context"
